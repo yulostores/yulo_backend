@@ -27,6 +27,9 @@ const partnerApplicationSchema = new mongoose.Schema(
     otherCategory: { type: String, trim: true, default: null }, // what "Other" is, typed in
     address: { type: String, required: true, trim: true },
     city: { type: String, required: true, trim: true },
+    // The business's state — the place of supply on the form fee's tax invoice. Null on
+    // applications made before it was asked.
+    state: { type: String, trim: true, default: null },
     hasGst: { type: Boolean, required: true },
     employees: { type: Number, required: true, min: 0 },
     ownerName: { type: String, required: true, trim: true },

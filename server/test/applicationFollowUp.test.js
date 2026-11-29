@@ -48,8 +48,8 @@ beforeEach(async () => {
 });
 
 let seq = 0;
-const JOB = { fullName: 'Asha Verma', dateOfBirth: '2000-01-01', gender: 'female', city: 'Indore', department: 'restaurant', role: 'waiter', expectedSalaryMin: '12000', expectedSalaryMax: '15000' };
-const BIZ = { businessName: 'Glow Salon', category: 'salon', address: '12 MG Road', city: 'Indore', hasGst: true, employees: 4, ownerName: 'Ravi' };
+const JOB = { fullName: 'Asha Verma', dateOfBirth: '2000-01-01', gender: 'female', city: 'Indore', state: 'Madhya Pradesh', department: 'restaurant', role: 'waiter', expectedSalaryMin: '12000', expectedSalaryMax: '15000' };
+const BIZ = { businessName: 'Glow Salon', category: 'salon', address: '12 MG Road', city: 'Indore', state: 'Madhya Pradesh', hasGst: true, employees: 4, ownerName: 'Ravi' };
 
 const KINDS = {
   job: {

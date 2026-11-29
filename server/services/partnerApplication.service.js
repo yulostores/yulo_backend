@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { INDIAN_STATES } from '../config/invoice.config.js';
 import { issueForSourceSafely } from './invoice.service.js';
 import mongoose from 'mongoose';
 import PartnerApplication from '../models/PartnerApplication.js';
@@ -47,6 +48,7 @@ export const formInfo = () => ({
   feePaise: PARTNER_APPLICATION_FEE_PAISE,
   feeRupees: PARTNER_APPLICATION_FEE_PAISE / 100,
   maxEmployees: MAX_EMPLOYEES,
+  states: INDIAN_STATES.map((s) => s.name),
 });
 
 // ── Views ─────────────────────────────────────────────────────────────────────
@@ -74,6 +76,7 @@ export const adminListView = (a) => ({
   otherCategory: a.otherCategory ?? null,
   categoryLabel: categoryOf(a),
   city: a.city,
+  state: a.state ?? null,
   ownerName: a.ownerName,
   phone: a.phone,
   employees: a.employees,
@@ -368,13 +371,13 @@ export const addNote = async (id, adminId, text) => {
 export const exportCsv = async (filters) => {
   const rows = await PartnerApplication.find(listFilter(filters)).sort({ submittedAt: -1, createdAt: -1 }).limit(5000).lean();
   const header = [
-    'Application No', 'Submitted', 'Business Name', 'Category', 'Address', 'City', 'GST', 'Employees',
+    'Application No', 'Submitted', 'Business Name', 'Category', 'Address', 'City', 'State', 'GST', 'Employees',
     'Owner Name', 'Owner Mobile', 'Alternate Mobile', 'Questions', 'Status', 'Fee Paid', 'Called', 'Interest',
   ];
   const lines = rows.map((a) =>
     [
       a.applicationNumber ?? '', a.submittedAt ? a.submittedAt.toISOString() : '', a.businessName, categoryOf(a), a.address,
-      a.city, a.hasGst ? 'Yes' : 'No', a.employees, a.ownerName, a.phone, a.alternatePhone ?? '', a.questions ?? '',
+      a.city, a.state ?? '', a.hasGst ? 'Yes' : 'No', a.employees, a.ownerName, a.phone, a.alternatePhone ?? '', a.questions ?? '',
       a.status, a.payment?.status === 'paid' ? 'Yes' : 'No',
       a.followUp?.calledAt ? 'Yes' : 'No', INTEREST_LABEL[a.followUp?.interest] ?? '',
     ].map(csvCell).join(',')

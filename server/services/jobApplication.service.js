@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import { issueForSourceSafely } from './invoice.service.js';
+import { INDIAN_STATES } from '../config/invoice.config.js';
 import mongoose from 'mongoose';
 import JobApplication from '../models/JobApplication.js';
 import { nextSequence } from '../models/Counter.js';
@@ -76,6 +77,8 @@ export const catalogue = () => ({
     roles: d.roles.filter((r) => r.open !== false).map((r) => ({ key: r.key, label: r.label })),
   })),
   educationLevels: EDUCATION_LEVELS,
+  // For the State dropdown (the place of supply on the form fee's invoice).
+  states: INDIAN_STATES.map((st) => st.name),
   feePaise: APPLICATION_FEE_PAISE,
   feeRupees: APPLICATION_FEE_PAISE / 100,
   minAge: MIN_AGE,
@@ -121,6 +124,7 @@ export const adminListView = (a) => ({
   age: ageOn(a.dateOfBirth),
   gender: a.gender,
   city: a.city,
+  state: a.state ?? null,
   department: a.department,
   role: a.role,
   roles: rolesOf(a),
@@ -536,7 +540,7 @@ const EXPORT_LIMIT = 5000;
 export const exportCsv = async (filters) => {
   const rows = await JobApplication.find(listFilter(filters)).sort({ submittedAt: -1, createdAt: -1 }).limit(EXPORT_LIMIT).lean();
   const header = [
-    'Application No', 'Submitted', 'Full Name', 'Mobile', 'Alternate Mobile', 'Date of Birth', 'Age', 'Gender', 'City',
+    'Application No', 'Submitted', 'Full Name', 'Mobile', 'Alternate Mobile', 'Date of Birth', 'Age', 'Gender', 'City', 'State',
     'Position', 'Roles', 'Expected Salary Min', 'Expected Salary Max', 'Current Salary', 'Available From',
     'Education', 'Experience (years)', 'Experience', 'Resume', 'Status', 'Fee Paid', 'Called', 'Interest',
   ];
@@ -544,7 +548,7 @@ export const exportCsv = async (filters) => {
     const labels = positionLabels(a);
     return [
       a.applicationNumber ?? '', a.submittedAt ? a.submittedAt.toISOString() : '', a.fullName, a.phone, a.alternatePhone ?? '',
-      isoDate(a.dateOfBirth), ageOn(a.dateOfBirth), a.gender, a.city, labels.departmentLabel, labels.roleLabel,
+      isoDate(a.dateOfBirth), ageOn(a.dateOfBirth), a.gender, a.city, a.state ?? '', labels.departmentLabel, labels.roleLabel,
       a.expectedSalaryMin, a.expectedSalaryMax, a.currentSalary ?? '', isoDate(a.availableFrom) ?? '',
       a.education ? educationLabel(a.education) : '', a.experienceYears ?? '', a.experience ?? '',
       a.resume?.url ? 'Yes' : 'No', a.status, a.payment?.status === 'paid' ? 'Yes' : 'No',

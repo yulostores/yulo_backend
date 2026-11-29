@@ -29,6 +29,9 @@ const jobApplicationSchema = new mongoose.Schema(
     dateOfBirth: { type: Date, required: true }, // midnight UTC of the calendar date
     gender: { type: String, enum: GENDERS, required: true },
     city: { type: String, required: true, trim: true },
+    // The applicant's state — the place of supply on the form fee's tax invoice (CGST + SGST in
+    // Yulo's state, IGST elsewhere). Null on applications made before it was asked.
+    state: { type: String, trim: true, default: null },
 
     department: { type: String, required: true }, // config/careers.config.js JOB_DEPARTMENTS key
     role: { type: String, required: true }, // the first role chosen — kept for older screens/filters

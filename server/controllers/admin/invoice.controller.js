@@ -33,6 +33,13 @@ export const updateSettings = asyncHandler(async (req, res) => {
   sendSuccess(res, 200, 'Invoice settings saved', { settings });
 });
 
+/** POST /api/admin/invoices/settings/apply-to-all — Yulo's current details onto every invoice. */
+export const applySupplierToAll = asyncHandler(async (req, res) => {
+  const result = await invoices.applySupplierToAll(req.user._id);
+  await logActivity({ adminId: req.user._id, action: 'INVOICE_SUPPLIER_APPLIED', targetType: 'invoice', metadata: result });
+  sendSuccess(res, 200, `Updated ${result.updated} invoice${result.updated === 1 ? '' : 's'}`, result);
+});
+
 /** GET /api/admin/invoices/tax-report.xlsx — the GST tax report as Excel. */
 export const taxReport = asyncHandler(async (req, res) => {
   const { buffer, filename } = await invoices.taxReportXlsx(req.query);

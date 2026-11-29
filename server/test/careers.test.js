@@ -71,6 +71,7 @@ const VALID = {
   dateOfBirth: '2000-11-23', // 25 on 22 Nov 2026 (birthday is tomorrow)
   gender: 'female',
   city: 'Indore',
+  state: 'Madhya Pradesh',
   department: 'social_media',
   role: 'influencer',
   expectedSalaryMin: '15000',
@@ -195,6 +196,7 @@ test('apply: refuses bad input field by field', async () => {
     [{ dateOfBirth: '2000-02-30' }, 'dateOfBirth'],
     [{ gender: 'x' }, 'gender'],
     [{ city: '' }, 'city'],
+    [{ state: 'Atlantis' }, 'state'],
     [{ department: 'astronaut' }, 'department'],
     [{ expectedSalaryMin: '30000', expectedSalaryMax: '20000' }, 'expectedSalaryMax'],
     [{ expectedSalaryMin: 'abc' }, 'expectedSalaryMin'],
@@ -432,4 +434,13 @@ test('admin detail, status changes with a note, notes, resume and CSV', async ()
 
   assert.equal((await admin$('GET', '/000000000000000000000000')).status, 404);
   assert.equal((await admin$('GET', `/${unpaid}/resume`)).status, 404);
+});
+
+test('state: saved when sent; an application without one (a form from before the State field) is still accepted', async () => {
+  const withState = await apply({ phone: '9811177001', state: 'Jharkhand' });
+  assert.equal(withState.status, 201, JSON.stringify(withState.body));
+  assert.equal((await JobApplication.findById(withState.body.data.application.id).lean()).state, 'Jharkhand');
+  const without = await apply({ phone: '9811177002', state: undefined });
+  assert.equal(without.status, 201, JSON.stringify(without.body));
+  assert.equal((await JobApplication.findById(without.body.data.application.id).lean()).state, null);
 });

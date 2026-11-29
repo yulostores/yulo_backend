@@ -133,6 +133,28 @@ export const updateSettings = async (body, adminId) => {
   return getSettings();
 };
 
+/**
+ * POST /api/admin/invoices/settings/apply-to-all — puts Yulo's details from Settings on every
+ * invoice already issued (e.g. after testing with placeholder details, or a change of address).
+ * The tax is split again for Yulo's state (CGST + SGST vs IGST); amounts don't change. Each
+ * invoice changed records it in its history. Super admin only.
+ */
+export const applySupplierToAll = async (adminId) => {
+  const { supplier } = await getSettings();
+  const all = await Invoice.find({}).lean();
+  let updated = 0;
+  for (const inv of all) {
+    if (JSON.stringify(canonical(inv.supplier)) === JSON.stringify(canonical(supplier))) continue;
+    const totals = priced(inv.lines, supplier, inv.buyer);
+    await Invoice.updateOne(
+      { _id: inv._id },
+      { $set: { supplier, ...totals }, $push: { edits: { at: new Date(), by: adminId, fields: ['supplier'], note: "Yulo's details updated from Settings" } } }
+    );
+    updated += 1;
+  }
+  return { updated, total: all.length };
+};
+
 // ── Numbers and money ─────────────────────────────────────────────────────────
 
 /** Indian financial year (April–March, IST) of a date: 15 Nov 2026 → "2627". */
@@ -337,7 +359,7 @@ const BUILDERS = {
       const item = itemOf(settings, 'application_form');
       return {
         issuedAt: a.payment.paidAt ?? a.submittedAt ?? a.updatedAt,
-        buyer: { kind: 'job_applicant', refId: a._id, type: 'Job applicant', businessName: null, contactName: a.fullName, phone: a.phone, email: a.email ?? null, city: a.city ?? null, state: null },
+        buyer: { kind: 'job_applicant', refId: a._id, type: 'Job applicant', businessName: null, contactName: a.fullName, phone: a.phone, email: a.email ?? null, city: a.city ?? null, state: canonicalState(a.state) },
         lines: [lineFor(item, { description: a.applicationNumber ? `Application ${a.applicationNumber}` : '', unitPricePaise: a.payment.amountPaise, priceIncludesGst: true })],
         payment: { status: 'paid', method: 'Online (Razorpay)', reference: a.payment.razorpayPaymentId ?? null, paidAt: a.payment.paidAt },
       };
@@ -359,7 +381,7 @@ const BUILDERS = {
           phone: a.phone,
           address: a.address ?? null,
           city: a.city ?? null,
-          state: null,
+          state: canonicalState(a.state),
         },
         lines: [lineFor(item, { description: a.applicationNumber ? `Seller application ${a.applicationNumber}` : '', unitPricePaise: a.payment.amountPaise, priceIncludesGst: true })],
         payment: { status: 'paid', method: 'Online (Razorpay)', reference: a.payment.razorpayPaymentId ?? null, paidAt: a.payment.paidAt },
@@ -823,7 +845,7 @@ const buildPdf = async (i, { now = new Date() } = {}) => {
     b.storeCode ? ['Store code', b.storeCode] : null,
     [b.address, b.city, b.state, b.pincode].some(Boolean) ? ['Address', [b.address, b.city, b.state, b.pincode].filter(Boolean).join(', ')] : null,
     b.phone ? ['Phone', b.phone] : null,
-    ['Place of supply', b.state ?? i.supplier.state ?? '—'],
+    ['Place of supply', b.state ?? (i.supplier.state ? `${i.supplier.state} (buyer's state not on record)` : 'Not on record')],
   ].filter(Boolean));
   heading(doc, 'Items');
   // One line per item; a description goes underneath, so a long one never spills over the rows.
@@ -930,7 +952,8 @@ export const taxReportXlsx = async (query) => {
       const row = {
         at: istDateTime(i.issuedAt),
         buyerType: i.buyer.type ?? '',
-        state: i.buyer.state ?? i.supplier.state ?? '',
+        // Blank when the buyer's state isn't on record — never Yulo's own state in its place.
+        state: i.buyer.state ?? '',
         city: i.buyer.city ?? '',
         business: i.buyer.businessName ?? i.buyer.contactName ?? '',
         gstin: i.buyer.gstin ?? '',

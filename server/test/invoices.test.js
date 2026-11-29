@@ -440,5 +440,47 @@ test('team accounts with the Invoices section can bill but cannot change the inv
   assert.equal(made.status, 201, JSON.stringify(made.body));
   assert.equal((await srv.request('PATCH', `/api/admin/invoices/${made.body.data.invoice._id}`, { body: { notes: 'x' }, headers: H })).status, 200);
   assert.equal((await srv.request('PUT', '/api/admin/invoices/settings', { body: { prefix: 'ZZ' }, headers: H })).status, 403);
+  assert.equal((await srv.request('POST', '/api/admin/invoices/settings/apply-to-all', { headers: H })).status, 403);
   assert.equal((await srv.request('GET', '/api/admin/stores', { headers: H })).status, 403, 'nothing outside Invoices');
+});
+
+test("the applicant's state decides the tax: Jharkhand → IGST; no state on record → blank in the report, not Yulo's state", async () => {
+  await paidJobApplication({ applicationNumber: 'YJ-000002', state: 'Jharkhand', city: 'Hazaribagh', payment: { amountPaise: 10_000, status: 'paid', paidAt: new Date('2026-11-21T06:00:00Z') } });
+  await paidJobApplication({ applicationNumber: 'YJ-000003', phone: '9876500009', payment: { amountPaise: 10_000, status: 'paid', paidAt: new Date('2026-11-22T06:00:00Z') } }); // made before State was asked
+  const { invoices: rows } = (await admin$('GET', '')).body.data;
+  const jh = rows.find((i) => i.buyer.state === 'Jharkhand');
+  assert.equal(jh.intraState, false);
+  assert.deepEqual([jh.igstPaise, jh.cgstPaise, jh.totalPaise], [1_525, 0, 10_000]);
+  const old = rows.find((i) => !i.buyer.state);
+  assert.equal(old.intraState, true, "unknown state: Yulo's own (CGST + SGST)");
+
+  const pdf = await invoices.invoicePdf(old._id);
+  assert.match(pdf.text, /Karnataka \(buyer's state not on record\)/);
+  const res = await fetch(`${srv.base}/api/admin/invoices/tax-report.xlsx`, { headers: adminHeaders });
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(Buffer.from(await res.arrayBuffer()));
+  const ws = wb.getWorksheet('Tax report');
+  const states = [2, 3].map((r) => ws.getRow(r).values[3] ?? '');
+  assert.deepEqual(states, ['Jharkhand', ''], 'Buyer State column');
+});
+
+test("Apply to all: Yulo's new details go onto every issued invoice, the tax is split again, amounts stay; super admin only", async () => {
+  const { restaurant } = await makeRestaurant(); // West Bengal
+  const buyer = (await admin$('GET', `/buyers/restaurant/${restaurant._id}`)).body.data.buyer;
+  const before = (await admin$('POST', '', { buyer, lines: [{ itemKey: 'qr_stand', quantity: 1, unitPricePaise: 10_000, gstPercent: 18 }] })).body.data.invoice;
+  assert.equal(before.intraState, false, 'Karnataka → West Bengal');
+
+  // Yulo turns out to be registered in West Bengal.
+  await admin$('PUT', '/settings', { supplier: { legalName: 'Yulo Stores Technologies Pvt. Ltd.', gstin: '19ABCDE1234F1Z5', address: 'Kolkata', state: 'West Bengal' } });
+  const res = await admin$('POST', '/settings/apply-to-all');
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  assert.deepEqual(res.body.data, { updated: 1, total: 1 });
+  const after = (await admin$('GET', `/${before._id}`)).body.data.invoice;
+  assert.equal(after.invoiceNumber, before.invoiceNumber);
+  assert.equal(after.supplier.gstin, '19ABCDE1234F1Z5');
+  assert.equal(after.intraState, true);
+  assert.deepEqual([after.cgstPaise + after.sgstPaise, after.igstPaise, after.totalPaise], [1_800, 0, before.totalPaise]);
+  assert.deepEqual(after.edits.at(-1).fields, ['supplier']);
+  // Run again: nothing left to change.
+  assert.deepEqual((await admin$('POST', '/settings/apply-to-all')).body.data, { updated: 0, total: 1 });
 });

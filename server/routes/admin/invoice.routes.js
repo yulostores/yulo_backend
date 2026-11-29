@@ -12,6 +12,7 @@ router.get('/buyers/:kind/:id', c.buyer);
 // Yulo's GSTIN, the number prefix and the item tax rates: the super admin alone, never a team
 // account (even one given the Invoices section).
 router.put('/settings', authorizeRole('admin'), c.updateSettings);
+router.post('/settings/apply-to-all', authorizeRole('admin'), c.applySupplierToAll);
 router.get('/tax-report.xlsx', c.taxReport);
 router.get('/:id', c.detail);
 router.patch('/:id', c.update);
