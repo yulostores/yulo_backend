@@ -15,6 +15,7 @@ import { getLedger } from '../../controllers/owner/ledger.controller.js';
 import { getPayoutAccount, savePayoutAccount } from '../../controllers/owner/payoutAccount.controller.js';
 import * as ownerSettlements from '../../controllers/owner/settlement.controller.js';
 import * as ownerPdfs from '../../controllers/owner/pdf.controller.js';
+import * as ownerInvoices from '../../controllers/owner/invoice.controller.js';
 import documentRoutes from './document.routes.js';
 import categoryRoutes from './category.routes.js';
 import menuItemRoutes from './menuItem.routes.js';
@@ -81,6 +82,11 @@ restaurantScopedRouter.use('/documents', documentRoutes);
 // getting a restaurant ready to be paid.
 restaurantScopedRouter.get('/payout-account', getPayoutAccount);
 restaurantScopedRouter.put('/payout-account', savePayoutAccount);
+// Tax invoices for what the restaurant bought from Yulo — open before approval too (a QR stand
+// can be bought while the restaurant is being reviewed).
+restaurantScopedRouter.get('/invoices', ownerInvoices.list);
+restaurantScopedRouter.get('/invoices/:invoiceId', ownerInvoices.detail);
+restaurantScopedRouter.get('/invoices/:invoiceId/pdf', ownerInvoices.pdf);
 
 restaurantScopedRouter.use(requireRestaurantApproved);
 

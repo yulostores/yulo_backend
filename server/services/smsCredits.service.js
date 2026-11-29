@@ -14,6 +14,7 @@ import { getActiveCouponSettings } from './couponSettings.service.js';
 import { logActivity } from './activityLog.service.js';
 import { isTemplateSmsLive } from './sms/templateSender.js';
 import { numberSmsBill } from './sellerBills.service.js';
+import { issueForSourceSafely } from './invoice.service.js';
 
 // Prepaid reminder-SMS credits for coupon partners (§ CB10). 1 credit = 1 SMS. Packs and price
 // come from CouponSettings (smsCreditPackSizes, smsPricePaise + smsGstPercent → ₹3.54 per SMS).
@@ -107,6 +108,7 @@ const markPaid = async (purchaseId, { amountPaise, razorpayPaymentId = null }) =
   if (purchase.status !== 'paid') throw new ApiError(409, 'INVALID_STATE', `A ${purchase.status} purchase cannot be paid`);
   await applyCredits(purchase);
   await numberSmsBill(purchaseId); // its bill — idempotent
+  await issueForSourceSafely('sms_credits', purchaseId); // its tax invoice — idempotent
   return SmsCreditPurchase.findById(purchaseId).lean();
 };
 

@@ -17,6 +17,7 @@ import redeemRoutes from './redeem.routes.js';
 import reportsRoutes from './reports.routes.js';
 import teamRoutes from './team.routes.js';
 import { dashboard } from '../../controllers/seller/reports.controller.js';
+import * as sellerInvoices from '../../controllers/seller/invoice.controller.js';
 import { getAgreement, acceptAgreement, getProfile, updateProfile } from '../../controllers/seller/account.controller.js';
 import { getCredits, purchase as purchaseCredits, verify as verifyCredits, simulate as simulateCredits, reminders } from '../../controllers/seller/sms.controller.js';
 
@@ -45,6 +46,12 @@ sellerRouter.get('/subscriptions', requireSellerActive, ownerOnly, listSubscript
 sellerRouter.post('/subscriptions', requireSellerActive, ownerOnly, buyPlan);
 sellerRouter.post('/subscriptions/:id/verify', requireSellerActive, ownerOnly, verifyPlanPayment);
 sellerRouter.post('/subscriptions/:id/simulate-payment', requireSellerActive, ownerOnly, simulatePlanPayment);
+
+// Tax invoices for what the seller bought from Yulo: the owner only, like purchases. Open in any
+// seller status — a suspended seller still needs its invoices.
+sellerRouter.get('/invoices', ownerOnly, sellerInvoices.list);
+sellerRouter.get('/invoices/:id', ownerOnly, sellerInvoices.detail);
+sellerRouter.get('/invoices/:id/pdf', ownerOnly, sellerInvoices.pdf);
 
 // Coupon offers (CB5): owner and manager.
 sellerRouter.use('/offers', requireSellerActive, ownerOrManager, offerRoutes);

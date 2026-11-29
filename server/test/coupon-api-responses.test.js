@@ -591,6 +591,19 @@ test('profile and agreement: view, edit contact details; publish, read and accep
   assert.equal(accepted.acceptance.acceptedByName, 'Asha Rao');
 });
 
+test('invoices: the owner lists, opens and downloads the plan tax invoice; a manager is refused', async () => {
+  const H = ctx.ownerH;
+  const list = ok(await call('GET', '/api/seller/invoices', { headers: H }), 'Invoices', ['invoices', 'total', 'page', 'limit', 'pages']);
+  assert.ok(list.total >= 1, 'the paid plan has its invoice');
+  const first = list.invoices[0];
+  keys(first, ['_id', 'invoiceNumber', 'financialYear', 'issuedAt', 'source', 'supplier', 'buyer', 'intraState', 'lines', 'subtotalPaise', 'discountPaise', 'taxablePaise', 'cgstPaise', 'sgstPaise', 'igstPaise', 'gstPaise', 'totalPaise', 'payment', 'notes', 'status', 'cancelledAt', 'cancelReason', 'createdAt'], 'invoice');
+  const one = ok(await call('GET', '/api/seller/invoices/:id', { params: { id: first._id }, headers: H }), 'Invoice', ['invoice']).invoice;
+  assert.equal(one.invoiceNumber, first.invoiceNumber);
+  const pdf = await call('GET', '/api/seller/invoices/:id/pdf', { params: { id: first._id }, headers: H, raw: true });
+  assert.equal(pdf.headers.get('content-type'), 'application/pdf');
+  await call('GET', '/api/seller/invoices', { headers: ctx.managerH, status: 403 });
+});
+
 // ── 11. SMS credits and reminders ─────────────────────────────────────────────
 
 test('SMS credits and reminders: shop, buy (verify), simulate off, reminders screen', async () => {

@@ -70,6 +70,10 @@ const TABLE = [
   ['POST', '/api/seller/subscriptions', OWN, { planKey: 5 }],
   ['POST', '/api/seller/subscriptions/:id/verify', OWN, {}],
   ['POST', '/api/seller/subscriptions/:id/simulate-payment', OWN, null],
+  // Tax invoices (owner)
+  ['GET', '/api/seller/invoices', OWN, null],
+  ['GET', '/api/seller/invoices/:id', OWN, null],
+  ['GET', '/api/seller/invoices/:id/pdf', OWN, null],
   // Offers
   ['GET', '/api/seller/offers', OM, null],
   ['POST', '/api/seller/offers', OM, {}],

@@ -40,6 +40,8 @@ export const ADMIN_SECTIONS = [
   { key: 'delivery_partners', label: 'Delivery Partners', full: ['/delivery-partners', '/orders'] },
   { key: 'tickets', label: 'Support & Tickets', full: ['/tickets'] },
   { key: 'job_applications', label: 'Job Applications', full: ['/job-applications'] },
+  // "Bill to" looks up sellers and restaurants inside /invoices itself.
+  { key: 'invoices', label: 'Invoices', full: ['/invoices'] },
 
   { key: 'coupons', label: 'Coupons', group: 'Coupons', full: ['/coupons'], read: ['/sellers', '/coupon-categories'] },
   { key: 'sellers', label: 'Sellers', group: 'Coupons', full: ['/sellers'], read: ['/coupon-categories', '/coupon-plans', '/coupon-settings'] },

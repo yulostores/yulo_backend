@@ -1,5 +1,7 @@
 // Wipes every restaurant, customer and seller — and everything they own — leaving a clean
-// platform with only the super admin(s) and the platform-wide settings.
+// platform with only the super admin(s), the platform-wide settings and the careers portal's
+// APPLICATIONS — job applications and seller applications — with everything that belongs to
+// them (see KEPT).
 //
 //   node scripts/wipeTenantData.js                                  # dry run: counts only
 //   node scripts/wipeTenantData.js --apply --confirm <dbName>       # really delete
@@ -10,8 +12,9 @@
 // DELETED
 //   Restaurants:  restaurants, menu (categories, sub-categories, items, option groups), tables,
 //                 table sessions, waiter requests, staff, discounts, loyalty programs/milestones
-//   Orders/money: orders, bills, reviews, ledger entries, settlements, payout batches,
-//                 stray payments, support tickets, rider payouts, rider cash deposits
+//   Orders/money: orders, bills, reviews, ledger entries, settlements, restaurant payments,
+//                 payout batches, support tickets, rider payouts, rider cash deposits, and stray
+//                 (refused) payments — except an application's (see KEPT)
 //   Customers:    every User whose role is customer / guest / restaurant_owner, plus their carts,
 //                 favorites, search history, sessions, activity events, devices
 //   Sellers:      sellers, seller users, subscriptions, SMS credit purchases, SMS campaigns,
@@ -19,6 +22,13 @@
 //   Misc:         idempotency keys
 //
 // KEPT
+//   Applications from the careers portal — job applications and seller applications ("Choose
+//   your business") — and what belongs to them: every application, paid or not (résumé links,
+//   notes, called / interest follow-up, the ₹100 fee payment, which is what the admin's
+//   Transactions page shows for them), any stray payment owed back to an applicant (its refund
+//   is still due or recorded), and the `job_application` / `partner_application` counters even
+//   with --reset-counters (YJ- / YB- numbers are unique, so restarting them would clash with the
+//   applications kept). Résumé PDFs live in Cloudinary (untouched).
 //   Admin users (role 'admin') and their devices, admin audit log, coupon settings, coupon
 //   categories (unless --coupon-categories), coupon plans, finance settings, quick filter chips, Razorpay webhook-event
 //   dedupe rows (so an old webhook retry can't be processed twice), migrations_applied.
@@ -56,11 +66,14 @@ import LoyaltyProgram from '../models/LoyaltyProgram.js';
 import MenuItem from '../models/MenuItem.js';
 import OptionGroup from '../models/OptionGroup.js';
 import Order from '../models/Order.js';
+import PartnerApplication from '../models/PartnerApplication.js';
+import JobApplication from '../models/JobApplication.js';
 import Payout from '../models/Payout.js';
 import PayoutBatch from '../models/PayoutBatch.js';
 import Request from '../models/Request.js';
 import Restaurant from '../models/Restaurant.js';
 import RestaurantLedgerEntry from '../models/RestaurantLedgerEntry.js';
+import RestaurantPayment from '../models/RestaurantPayment.js';
 import RestaurantSettlement from '../models/RestaurantSettlement.js';
 import Review from '../models/Review.js';
 import SearchHistory from '../models/SearchHistory.js';
@@ -72,6 +85,7 @@ import SmsCreditPurchase from '../models/SmsCreditPurchase.js';
 import SmsLog from '../models/SmsLog.js';
 import StaffMember from '../models/StaffMember.js';
 import StrayPayment from '../models/StrayPayment.js';
+import Invoice from '../models/Invoice.js';
 import SubCategory from '../models/SubCategory.js';
 import SupportTicket from '../models/SupportTicket.js';
 import Table from '../models/Table.js';
@@ -90,20 +104,25 @@ const resetCounters = args.includes('--reset-counters');
 const wipeCouponCategories = args.includes('--coupon-categories');
 
 const NON_ADMIN_ROLES = ['customer', 'guest', 'restaurant_owner'];
+// Application numbers (YJ- / YB-) keep counting even with --reset-counters.
+const KEEP_COUNTERS = ['job_application', 'partner_application'];
+// Invoice numbers (invoice:<financial year>) never restart: a GST invoice number may not repeat in
+// a year, and the applicants' invoices are kept.
+const KEEP_COUNTER_PATTERN = /^invoice:/;
+const APPLICATION_INVOICE_SOURCES = ['job_application', 'partner_application'];
 
 // Collections emptied completely, grouped only for the printed report.
 const WIPE_ALL = {
   Restaurants: [Restaurant, Category, SubCategory, MenuItem, OptionGroup, Table, TableSession,
     Request, StaffMember, Discount, LoyaltyProgram, LoyaltyMilestone],
-  'Orders & money': [Order, Bill, Review, RestaurantLedgerEntry, RestaurantSettlement, PayoutBatch,
-    StrayPayment, SupportTicket, Payout, CashDeposit],
+  'Orders & money': [Order, Bill, Review, RestaurantLedgerEntry, RestaurantSettlement, RestaurantPayment,
+    PayoutBatch, SupportTicket, Payout, CashDeposit],
   'Customer activity': [Cart, Favorite, SearchHistory, CustomerSession, ActivityEvent],
   Sellers: [Seller, SellerUser, SellerSubscription, SmsCreditPurchase, SmsCampaign, SmsLog,
     CouponOffer, Coupon],
   Misc: [IdempotencyKey],
 };
 if (wipePartners) WIPE_ALL['Delivery partners'] = [DeliveryPartner, FleetChangeRequest];
-if (resetCounters) WIPE_ALL.Misc.push(Counter);
 if (wipeCouponCategories) WIPE_ALL.Sellers.push(CouponCategory);
 
 const run = async () => {
@@ -138,6 +157,16 @@ const run = async () => {
     for (const model of models) await step(model.collection.collectionName, model);
   }
 
+  // Stray (refused) payments: everything except money owed back to an applicant.
+  console.log('Stray payments');
+  await step('straypayments (not application fees)', StrayPayment, { jobApplicationId: null, partnerApplicationId: null });
+  // Tax invoices: everything except the applicants' form-fee invoices.
+  console.log('Invoices');
+  await step('invoices (not application fees)', Invoice, { 'source.kind': { $nin: APPLICATION_INVOICE_SOURCES } });
+  if (resetCounters) {
+    await step('counters (not applications/invoices)', Counter, { $and: [{ _id: { $nin: KEEP_COUNTERS } }, { _id: { $not: KEEP_COUNTER_PATTERN } }] });
+  }
+
   console.log('Users');
   await step('users (customer/guest/owner)', User, { role: { $in: NON_ADMIN_ROLES } });
   await step('userdevices (non-admin)', UserDevice, { userId: { $nin: adminIds } });
@@ -147,6 +176,19 @@ const run = async () => {
     console.log(`Delivery partners: keeping ${partners} account(s)${apply ? ', delivery count & rating reset to 0' : ''}`);
     if (apply) await DeliveryPartner.collection.updateMany({}, { $set: { totalDeliveries: 0, rating: 0 } });
   }
+
+  const [jobs, jobsPaid, sellerApps, sellerAppsPaid, appStrays] = await Promise.all([
+    JobApplication.collection.countDocuments({}),
+    JobApplication.collection.countDocuments({ 'payment.status': 'paid' }),
+    PartnerApplication.collection.countDocuments({}),
+    PartnerApplication.collection.countDocuments({ 'payment.status': 'paid' }),
+    StrayPayment.collection.countDocuments({ $or: [{ jobApplicationId: { $ne: null } }, { partnerApplicationId: { $ne: null } }] }),
+  ]);
+  const appInvoices = await Invoice.collection.countDocuments({ 'source.kind': { $in: APPLICATION_INVOICE_SOURCES } });
+  console.log(`Job applications: keeping ${jobs} (${jobsPaid} paid)`);
+  console.log(`Seller applications: keeping ${sellerApps} (${sellerAppsPaid} paid)`);
+  console.log(`Stray payments owed to applicants: keeping ${appStrays}`);
+  console.log(`Applicants' form-fee invoices: keeping ${appInvoices}`);
 
   const total = Object.values(stats).reduce((a, b) => a + b, 0);
   console.log(`\n${apply ? 'deleted' : 'would delete'} ${total} document(s) in total`);

@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { issueForSourceSafely } from './invoice.service.js';
 import mongoose from 'mongoose';
 import PartnerApplication from '../models/PartnerApplication.js';
 import { nextSequence } from '../models/Counter.js';
@@ -208,7 +209,11 @@ const markPaid = async (application, payment, via) => {
     },
     { new: true }
   ).lean();
-  if (updated) return { application: updated };
+  if (updated) {
+    // The form fee's tax invoice (never fails the payment).
+    await issueForSourceSafely('partner_application', updated._id);
+    return { application: updated };
+  }
   const current = await PartnerApplication.findById(application._id).lean();
   if (payment?.id && current?.payment?.razorpayPaymentId !== payment.id) {
     await refuse(current, { payment: await withGatewayState(payment), reason: 'A second payment for an application already paid' }, 'partner_application_duplicate_payment');

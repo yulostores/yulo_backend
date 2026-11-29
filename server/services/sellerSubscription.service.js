@@ -15,6 +15,7 @@ import { recordStrayPayment } from './refund.service.js';
 import { logActivity } from './activityLog.service.js';
 import { COUPON_VALIDITY_DAYS, PLAN_ONLINE_HANDLING_FEE_PERCENT } from '../config/coupon.config.js';
 import { numberSubscriptionBill } from './sellerBills.service.js';
+import { issueForSourceSafely } from './invoice.service.js';
 
 // A coupon partner's plan purchases and the coupon stock they carry (models/SellerSubscription.js).
 //
@@ -203,6 +204,8 @@ export const activate = async (subscriptionId, { payment = {}, by = null } = {})
   // Its bill (one number per paid purchase). Idempotent, so a repeated activation is harmless.
   const billNumber = await numberSubscriptionBill(subscription._id);
   if (billNumber && !subscription.billNumber) subscription.billNumber = billNumber;
+  // Its tax invoice — idempotent too, and never fails the activation.
+  await issueForSourceSafely('seller_plan', subscription._id);
   if (activated) {
     logger.info({ subscriptionId, sellerId: subscription.sellerId, plan: subscription.planSnapshot.key, by }, 'Seller plan activated');
   }
