@@ -21,6 +21,9 @@ import sellerBillRoutes from './sellerBill.routes.js';
 import jobApplicationRoutes from './jobApplication.routes.js';
 import partnerApplicationRoutes from './partnerApplication.routes.js';
 import transactionRoutes from './transactions.routes.js';
+import teamRoutes from './team.routes.js';
+import { me } from '../../controllers/admin/team.controller.js';
+import { adminSectionGuard } from '../../middleware/adminSectionGuard.js';
 
 const router = Router();
 
@@ -28,7 +31,13 @@ const router = Router();
 // has its own entry point (mirrors /api/staff/auth and /api/partner/auth).
 router.use('/auth', adminAuthRoutes);
 
-router.use(authenticate, authorizeRole('admin'));
+// The super admin reaches everything; a team account ('admin_member') only the pages its role
+// grants (config/adminSections.js, middleware/adminSectionGuard.js).
+router.use(authenticate, authorizeRole('admin', 'admin_member'), adminSectionGuard);
+
+router.get('/me', me);
+// Team roles and accounts — super admin only.
+router.use('/team', teamRoutes);
 
 router.use('/stores', storeRoutes);
 router.use('/customers', customerRoutes);

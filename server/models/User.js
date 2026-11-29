@@ -156,7 +156,10 @@ const userSchema = new mongoose.Schema(
     // middleware/requireCustomerAccount.js. Upgraded in place to 'customer' (or merged
     // into an existing customer account — see services/guestAccount.service.js) the
     // moment the same session completes a real phone+OTP verify.
-    role: { type: String, enum: ['customer', 'restaurant_owner', 'admin', 'guest'], default: 'customer' },
+    // 'admin_member' — a super admin portal team account (services/adminTeam.service.js): signs
+    // in with `adminPhone` + a 6-digit PIN and sees only the sidebar pages its admin role grants
+    // (config/adminSections.js, middleware/adminSectionGuard.js). 'admin' is the super admin.
+    role: { type: String, enum: ['customer', 'restaurant_owner', 'admin', 'guest', 'admin_member'], default: 'customer' },
     savedAddresses: [addressSchema],
     profilePicture: { type: String, default: null },
     isActive: { type: Boolean, default: true },
@@ -171,6 +174,17 @@ const userSchema = new mongoose.Schema(
     // an age band — never the date itself, and never the phone number.
     gender: { type: String, enum: ['male', 'female', 'other', null], default: null },
     dateOfBirth: { type: Date, default: null },
+
+    // ── Super admin portal team accounts (role 'admin_member') ──
+    // Its own field, not `phone`: a staff member may also have a customer account on the same
+    // number, and `phone` is unique across all users.
+    adminPhone: { type: String, unique: true, sparse: true, trim: true },
+    adminRoleId: { type: mongoose.Schema.Types.ObjectId, ref: 'AdminRole' },
+    pinHash: { type: String, select: false },
+    // Wrong PINs: 5 in a row lock the account for 15 minutes.
+    pinFailedAttempts: { type: Number },
+    pinLockedUntil: { type: Date },
+    createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
   },
   { timestamps: true }
 );
@@ -185,6 +199,7 @@ const userSchema = new mongoose.Schema(
 userSchema.methods.toJSON = function () {
   const obj = this.toObject();
   delete obj.passwordHash;
+  delete obj.pinHash;
   return obj;
 };
 
