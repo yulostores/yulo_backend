@@ -20,17 +20,21 @@ export const ADMIN_SECTIONS = [
     key: 'finance',
     label: 'Financial Analytics',
     full: ['/finance/overview', '/finance/restaurants', '/finance/revenue-trend', '/finance/earnings-vs-spending', '/finance/settings', '/finance/refunds'],
+    // The refunds table shows each restaurant's name.
+    read: ['/stores'],
   },
   { key: 'money', label: 'Orders & Money', full: ['/finance/money', '/finance/orders', '/orders'], read: ['/stores'] },
   { key: 'transactions', label: 'Transactions', full: ['/transactions'] },
-  { key: 'weekly_report', label: 'Weekly Report', full: ['/finance/weekly-report'] },
-  { key: 'bills', label: 'Restaurant Bills', full: ['/bills', '/finance/bills'], read: ['/stores'] },
+  // "Generate now" makes the week's statements from this page.
+  { key: 'weekly_report', label: 'Weekly Report', full: ['/finance/weekly-report', '/finance/settlements/generate'] },
+  // A delivery / takeaway bill's money breakdown lives on its order.
+  { key: 'bills', label: 'Restaurant Bills', full: ['/bills', '/finance/bills'], read: ['/stores', '/finance/orders'] },
   { key: 'customers', label: 'Customer Report', full: ['/customers'] },
   {
     key: 'payouts',
     label: 'Restaurant Payouts',
     // Payment issues raised about payouts are support tickets.
-    full: ['/finance/payouts', '/finance/restaurant-payouts', '/finance/settlements', '/bank-requests', '/tickets'],
+    full: ['/finance/payouts', '/finance/restaurant-payouts', '/finance/settlements', '/finance/settlements/generate', '/bank-requests', '/tickets'],
     read: ['/stores', '/bills'],
   },
   { key: 'delivery_partners', label: 'Delivery Partners', full: ['/delivery-partners', '/orders'] },

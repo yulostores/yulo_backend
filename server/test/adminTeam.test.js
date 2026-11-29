@@ -72,6 +72,19 @@ test('the page list covers every admin route prefix a sidebar page uses, and the
   assert.equal(sectionsAllow(['money'], 'GET', '/finance/settings'), false);
   assert.equal(sectionsAllow(['finance'], 'GET', '/finance/money'), false);
   assert.equal(sectionsAllow(['stores'], 'GET', '/storesx'), false, 'prefixes match whole path segments');
+  // Calls the pages make besides their own (found by tracing every page's buttons).
+  assert.equal(sectionsAllow(['bills'], 'GET', '/finance/orders/abc/breakdown'), true, 'a delivery bill shows its order breakdown');
+  assert.equal(sectionsAllow(['finance'], 'GET', '/stores/abc'), true, 'refunds show restaurant names');
+  assert.equal(sectionsAllow(['finance'], 'PATCH', '/stores/abc/suspend'), false);
+  assert.equal(sectionsAllow(['weekly_report'], 'POST', '/finance/settlements/generate'), true, 'Generate now');
+  assert.equal(sectionsAllow(['weekly_report'], 'POST', '/finance/settlements/adjustments'), false);
+  assert.equal(sectionsAllow(['payouts'], 'POST', '/finance/settlements/generate'), true, 'Payouts has its own generate button');
+  for (const [section, kind] of [['job_applications', 'job-applications'], ['seller_applications', 'partner-applications']]) {
+    assert.equal(sectionsAllow([section], 'POST', `/${kind}/abc/call`), true);
+    assert.equal(sectionsAllow([section], 'PATCH', `/${kind}/abc/interest`), true);
+    assert.equal(sectionsAllow([section], 'DELETE', `/${kind}/abc`), true);
+  }
+  assert.equal(sectionsAllow(['job_applications'], 'DELETE', '/partner-applications/abc'), false);
   assert.equal(sectionsAllow(ADMIN_SECTIONS.map((s) => s.key), 'GET', '/team/roles'), false, 'team management is super admin only');
 });
 
