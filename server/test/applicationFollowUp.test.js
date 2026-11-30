@@ -118,8 +118,8 @@ for (const kind of Object.keys(KINDS)) {
     assert.ok(row.createdAt, 'the list carries the full timestamp');
 
     const csv = await (await fetch(`${srv.base}${k.base}/export.csv?interest=interested`, { headers: adminHeaders })).text();
-    assert.match(csv, /Called,Interest/);
-    assert.match(csv, /Yes,Interested/);
+    assert.match(csv, kind === 'job' ? /Called,Marked,Interest/ : /Called,Interest/);
+    assert.match(csv, kind === 'job' ? /Yes,No,Interested/ : /Yes,Interested/);
   });
 
   test(`${kind}: only an unpaid entry can be deleted; a late payment brings it back`, async () => {
@@ -156,4 +156,32 @@ test('follow-up routes need an admin', async () => {
   const id = (await KINDS.seller.create()).application.id;
   assert.equal((await srv.request('POST', `/api/admin/partner-applications/${id}/call`, { body: {} })).status, 401);
   assert.equal((await srv.request('DELETE', `/api/admin/job-applications/${id}`)).status, 401);
+});
+
+test('job applications: Mark / unmark, the Marked filter and CSV column; seller applications have no Mark', async () => {
+  const admin$ = (method, path, body) => srv.request(method, `${KINDS.job.base}${path}`, { body, headers: adminHeaders });
+  const a = (await KINDS.job.create()).application.id;
+  const b = (await KINDS.job.create()).application.id;
+
+  const marked = await admin$('POST', `/${a}/mark`, {});
+  assert.equal(marked.status, 200, JSON.stringify(marked.body));
+  assert.equal(marked.body.data.application.marked, true);
+  assert.ok(marked.body.data.application.markedAt);
+  assert.equal(marked.body.data.application.called, false, 'marking is not calling');
+
+  const ids = async (q) => (await admin$('GET', `/${q}`)).body.data.applications.map((x) => x._id);
+  assert.deepEqual(await ids('?marked=yes'), [a]);
+  assert.deepEqual(await ids('?marked=no'), [b]);
+  assert.equal((await admin$('GET', '/?marked=maybe')).status, 400);
+
+  const csv = await (await fetch(`${srv.base}${KINDS.job.base}/export.csv?marked=yes`, { headers: adminHeaders })).text();
+  assert.equal(csv.trim().split(/\r?\n/).length, 2, 'header + the marked one');
+  assert.match(csv, /,No,Yes,/, 'Called No, Marked Yes');
+
+  const unmarked = await admin$('POST', `/${a}/mark`, { marked: false });
+  assert.equal(unmarked.body.data.application.marked, false);
+  assert.deepEqual(await ids('?marked=yes'), []);
+
+  const seller = (await KINDS.seller.create()).application.id;
+  assert.equal((await srv.request('POST', `${KINDS.seller.base}/${seller}/mark`, { body: {}, headers: adminHeaders })).status, 404, 'no Mark for seller applications');
 });

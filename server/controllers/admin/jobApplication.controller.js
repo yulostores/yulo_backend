@@ -23,6 +23,7 @@ const filtersSchema = z.object({
   city: z.preprocess(blank, z.string().trim().max(80).optional()),
   called: z.preprocess(blank, z.enum(['yes', 'no']).optional()),
   interest: z.preprocess(blank, z.enum(['interested', 'not_interested', 'none']).optional()),
+  marked: z.preprocess(blank, z.enum(['yes', 'no']).optional()),
 });
 
 const listSchema = filtersSchema.extend({
@@ -76,6 +77,12 @@ export const resumeFile = asyncHandler(async (req, res) => {
 });
 
 // ── Follow-up (services/applicationFollowUp.service.js) ───────────────────────
+
+/** POST …/:id/mark { marked } — Mark (amber); false unmarks. */
+export const setMarked = asyncHandler(async (req, res) => {
+  const { marked } = parseOr400(z.object({ marked: z.boolean().default(true) }).strict(), req.body ?? {});
+  sendSuccess(res, 200, marked ? 'Marked' : 'Unmarked', { application: await jobs.setMarked(req.params.id, req.user._id, marked) });
+});
 
 /** POST …/:id/call { called } — the Call button marks it called (green); false undoes it. */
 export const markCalled = asyncHandler(async (req, res) => {

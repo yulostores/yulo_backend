@@ -137,6 +137,7 @@ export const adminListView = (a) => ({
   submittedAt: a.submittedAt ?? null,
   createdAt: a.createdAt,
   ...followUp.followUpView(a),
+  ...followUp.markedView(a),
 });
 
 /** The full record for the admin detail screen. */
@@ -453,8 +454,8 @@ export const simulatePayment = async (id, token) => {
 
 const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-const listFilter = ({ q, department, role, status, gender, city, called, interest } = {}) => {
-  const filter = followUp.followUpFilter({ called, interest });
+const listFilter = ({ q, department, role, status, gender, city, called, interest, marked } = {}) => {
+  const filter = { ...followUp.followUpFilter({ called, interest }), ...followUp.markedFilter(marked) };
   if (status) filter.status = status;
   if (department) filter.department = department;
   // A role matches any application that names it, first or not.
@@ -542,7 +543,7 @@ export const exportCsv = async (filters) => {
   const header = [
     'Application No', 'Submitted', 'Full Name', 'Mobile', 'Alternate Mobile', 'Date of Birth', 'Age', 'Gender', 'City', 'State',
     'Position', 'Roles', 'Expected Salary Min', 'Expected Salary Max', 'Current Salary', 'Available From',
-    'Education', 'Experience (years)', 'Experience', 'Resume', 'Status', 'Fee Paid', 'Called', 'Interest',
+    'Education', 'Experience (years)', 'Experience', 'Resume', 'Status', 'Fee Paid', 'Called', 'Marked', 'Interest',
   ];
   const lines = rows.map((a) => {
     const labels = positionLabels(a);
@@ -552,7 +553,7 @@ export const exportCsv = async (filters) => {
       a.expectedSalaryMin, a.expectedSalaryMax, a.currentSalary ?? '', isoDate(a.availableFrom) ?? '',
       a.education ? educationLabel(a.education) : '', a.experienceYears ?? '', a.experience ?? '',
       a.resume?.url ? 'Yes' : 'No', a.status, a.payment?.status === 'paid' ? 'Yes' : 'No',
-      a.followUp?.calledAt ? 'Yes' : 'No', INTEREST_LABEL[a.followUp?.interest] ?? '',
+      a.followUp?.calledAt ? 'Yes' : 'No', a.followUp?.markedAt ? 'Yes' : 'No', INTEREST_LABEL[a.followUp?.interest] ?? '',
     ].map(csvCell).join(',');
   });
   return [header.map(csvCell).join(','), ...lines].join('\r\n');
@@ -568,6 +569,9 @@ const INTEREST_LABEL = { interested: 'Interested', not_interested: 'Not interest
 export const markCalled = async (id, adminId, called) => adminDetailView(await followUp.setCalled(MODEL, id, adminId, called));
 
 /** PATCH …/:id/interest { interest } */
+/** Mark / unmark (job applications only). */
+export const setMarked = async (id, adminId, marked) => adminDetailView(await followUp.setMarked(MODEL, id, adminId, marked));
+
 export const setInterest = async (id, adminId, interest) => adminDetailView(await followUp.setInterest(MODEL, id, adminId, interest));
 
 /** DELETE …/:id — only while the fee is unpaid. */

@@ -7,7 +7,9 @@ import { logActivity } from './activityLog.service.js';
 // (services/jobApplication.service.js) and seller applications ("Choose your business",
 // services/partnerApplication.service.js) work the same way:
 //
-//   called      the Call button marks the entry called (green) — a reminder, can be undone
+//   called      the Call button marks the entry called (green) — a reminder, can be undone. It
+//               doesn't dial: it only records that the applicant was called.
+//   marked      job applications only: Mark / Marked (amber), a free flag to pick entries out
 //   interest    interested (blue) / not interested (red) / not set
 //   delete      only an entry whose ₹100 fee is unpaid. Hidden, not erased (deletedAt): if the
 //               applicant still pays from a tab left open, the payment lands on it and brings it
@@ -20,6 +22,9 @@ export const followUpSchemaFields = {
   followUp: {
     calledAt: { type: Date, default: null },
     calledBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    // Job applications only (seller applications never set it).
+    markedAt: { type: Date, default: null },
+    markedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
     interest: { type: String, enum: [...INTERESTS, null], default: null },
     interestAt: { type: Date, default: null },
     interestBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
@@ -48,6 +53,20 @@ const load = async (Model, id) => {
   const doc = mongoose.isValidObjectId(id) ? await Model.findOne({ _id: id, deletedAt: null }).lean() : null;
   if (!doc) throw new ApiError(404, 'NOT_FOUND', 'Application not found');
   return doc;
+};
+
+/** Job applications' Mark / Marked: the view fields and the list filter ('yes' | 'no'). */
+export const markedView = (a) => ({ marked: !!a.followUp?.markedAt, markedAt: a.followUp?.markedAt ?? null });
+export const markedFilter = (marked) =>
+  marked === 'yes' ? { 'followUp.markedAt': { $ne: null } } : marked === 'no' ? { 'followUp.markedAt': null } : {};
+
+/** Mark (or unmark). Returns the updated document. */
+export const setMarked = async (Model, id, adminId, marked) => {
+  await load(Model, id);
+  const set = marked
+    ? { 'followUp.markedAt': now(), 'followUp.markedBy': adminId }
+    : { 'followUp.markedAt': null, 'followUp.markedBy': null };
+  return Model.findByIdAndUpdate(id, { $set: set }, { new: true }).lean();
 };
 
 /** Mark called (or undo). Returns the updated document. */
