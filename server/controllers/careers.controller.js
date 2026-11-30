@@ -7,7 +7,7 @@ import { ApiError } from '../utils/ApiError.js';
 import { sendSuccess } from '../utils/ApiResponse.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { normalizeIndianPhone } from '../utils/phone.js';
-import { INDIAN_STATES } from '../config/invoice.config.js';
+import { GSTIN_PATTERN, INDIAN_STATES } from '../config/invoice.config.js';
 
 // The careers forms require a state; the API takes one but doesn't insist, so the forms published
 // before the State field existed keep working while both are deployed.
@@ -151,6 +151,8 @@ const partnerSchema = z
       (v) => (v === 'true' || v === true ? true : v === 'false' || v === false ? false : v),
       z.boolean({ message: 'Tell us whether you have a GST number' })
     ),
+    // Needed when hasGst — see the refinement below.
+    gstNumber: optional(z.string().trim().toUpperCase().regex(GSTIN_PATTERN, 'Enter a valid 15-character GST number, e.g. 20ABCDE1234F1Z5')),
     employees: z.coerce.number({ message: 'Enter the number of employees' }).int('Whole number only').min(0).max(MAX_EMPLOYEES),
     ownerName: z.string().trim().min(2, "Enter the owner's name").max(100),
     phone: phone("owner's contact number"),
@@ -164,6 +166,9 @@ const partnerSchema = z
     }
     if (v.alternatePhone && v.alternatePhone === v.phone) {
       ctx.addIssue({ code: 'custom', path: ['alternatePhone'], message: 'Use a different number from the owner contact number' });
+    }
+    if (v.hasGst && !v.gstNumber) {
+      ctx.addIssue({ code: 'custom', path: ['gstNumber'], message: 'Enter the GST number' });
     }
   });
 

@@ -81,6 +81,7 @@ export const adminListView = (a) => ({
   phone: a.phone,
   employees: a.employees,
   hasGst: a.hasGst,
+  gstNumber: a.gstNumber ?? null,
   status: a.status,
   paid: a.payment?.status === 'paid',
   submittedAt: a.submittedAt ?? null,
@@ -127,6 +128,7 @@ export const createApplication = async (fields) => {
   const application = await PartnerApplication.create({
     ...fields,
     otherCategory: fields.category === 'other' ? fields.otherCategory : null,
+    gstNumber: fields.hasGst ? fields.gstNumber ?? null : null,
     status: 'pending_payment',
     accessTokenHash: sha256(accessToken),
     payment: { amountPaise: PARTNER_APPLICATION_FEE_PAISE, status: 'pending' },
@@ -371,13 +373,13 @@ export const addNote = async (id, adminId, text) => {
 export const exportCsv = async (filters) => {
   const rows = await PartnerApplication.find(listFilter(filters)).sort({ submittedAt: -1, createdAt: -1 }).limit(5000).lean();
   const header = [
-    'Application No', 'Submitted', 'Business Name', 'Category', 'Address', 'City', 'State', 'GST', 'Employees',
+    'Application No', 'Submitted', 'Business Name', 'Category', 'Address', 'City', 'State', 'GST', 'GST Number', 'Employees',
     'Owner Name', 'Owner Mobile', 'Alternate Mobile', 'Questions', 'Status', 'Fee Paid', 'Called', 'Interest',
   ];
   const lines = rows.map((a) =>
     [
       a.applicationNumber ?? '', a.submittedAt ? a.submittedAt.toISOString() : '', a.businessName, categoryOf(a), a.address,
-      a.city, a.state ?? '', a.hasGst ? 'Yes' : 'No', a.employees, a.ownerName, a.phone, a.alternatePhone ?? '', a.questions ?? '',
+      a.city, a.state ?? '', a.hasGst ? 'Yes' : 'No', a.gstNumber ?? '', a.employees, a.ownerName, a.phone, a.alternatePhone ?? '', a.questions ?? '',
       a.status, a.payment?.status === 'paid' ? 'Yes' : 'No',
       a.followUp?.calledAt ? 'Yes' : 'No', INTEREST_LABEL[a.followUp?.interest] ?? '',
     ].map(csvCell).join(',')

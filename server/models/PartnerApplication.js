@@ -31,6 +31,8 @@ const partnerApplicationSchema = new mongoose.Schema(
     // applications made before it was asked.
     state: { type: String, trim: true, default: null },
     hasGst: { type: Boolean, required: true },
+    // Required when hasGst (the form insists); printed on the form fee's tax invoice.
+    gstNumber: { type: String, trim: true, uppercase: true, default: null },
     employees: { type: Number, required: true, min: 0 },
     ownerName: { type: String, required: true, trim: true },
     phone: { type: String, required: true }, // owner's contact, 10 digits

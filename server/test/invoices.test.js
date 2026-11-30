@@ -484,3 +484,15 @@ test("Apply to all: Yulo's new details go onto every issued invoice, the tax is 
   // Run again: nothing left to change.
   assert.deepEqual((await admin$('POST', '/settings/apply-to-all')).body.data, { updated: 0, total: 1 });
 });
+
+test("a business applicant's GST number goes on its form-fee invoice, and its state comes from the GSTIN when none was given", async () => {
+  await PartnerApplication.collection.insertOne({
+    applicationNumber: 'YB-000009', businessName: 'Gst Salon', category: 'salon', address: '1 Road', city: 'Indore',
+    hasGst: true, gstNumber: '23ABCDE1234F1Z5', employees: 2, ownerName: 'Ravi', phone: '9876500031',
+    payment: { amountPaise: 10_000, status: 'paid', paidAt: new Date('2026-11-21T06:00:00Z') }, createdAt: new Date(), updatedAt: new Date(),
+  });
+  const inv = (await admin$('GET', '')).body.data.invoices[0];
+  assert.equal(inv.buyer.gstin, '23ABCDE1234F1Z5');
+  assert.equal(inv.buyer.state, 'Madhya Pradesh');
+  assert.equal(inv.intraState, false);
+});

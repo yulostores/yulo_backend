@@ -60,6 +60,7 @@ const VALID = {
   city: 'Indore',
   state: 'Madhya Pradesh',
   hasGst: true,
+  gstNumber: '23ABCDE1234F1Z5',
   employees: 6,
   ownerName: 'Ravi Sharma',
   phone: '+91 98765 43210',
@@ -139,6 +140,9 @@ test('apply: "Other" needs the kind of store typed in; bad input is refused fiel
     { city: '' },
     { state: 'Atlantis' },
     { hasGst: 'maybe' },
+    { gstNumber: undefined }, // GST is Yes: the number is required
+    { gstNumber: '' },
+    { gstNumber: '23ABCDE1234' }, // too short
     { employees: -1 },
     { employees: 'many' },
     { ownerName: '' },
@@ -218,4 +222,22 @@ test('admin: list with counts and filters, detail, status, notes, CSV, and the f
   assert.equal(rows[0].amountPaise, 10_000);
   assert.equal(rows[0].party.name, 'Glow Unisex Salon');
   assert.equal(rows[0].link, `/partner-applications/${paid.id}`);
+});
+
+test('GST number: required when GST is Yes, upper-cased, dropped when No; shown to the admin', async () => {
+  const lower = await apply({ phone: '9876500021', gstNumber: '23abcde1234f1z5' });
+  assert.equal(lower.status, 201, JSON.stringify(lower.body));
+  const saved = await PartnerApplication.findById(lower.body.data.application.id).lean();
+  assert.equal(saved.gstNumber, '23ABCDE1234F1Z5');
+
+  const missing = await apply({ phone: '9876500022', gstNumber: undefined });
+  assert.equal(missing.status, 400);
+  assert.deepEqual(missing.body.details.fieldErrors.gstNumber, ['Enter the GST number']);
+
+  const no = await apply({ phone: '9876500023', hasGst: false, gstNumber: '23ABCDE1234F1Z5' });
+  assert.equal(no.status, 201, JSON.stringify(no.body));
+  assert.equal((await PartnerApplication.findById(no.body.data.application.id).lean()).gstNumber, null, 'no GST → no number kept');
+
+  const detail = await admin$('GET', `/${lower.body.data.application.id}`);
+  assert.equal(detail.body.data.application.gstNumber, '23ABCDE1234F1Z5');
 });
