@@ -923,6 +923,7 @@ const TAX_COLUMNS = [
   { header: 'Buyer GST No.', key: 'gstin', width: 18 },
   { header: 'Store Code', key: 'storeCode', width: 12 },
   { header: 'Invoice Number', key: 'invoiceNumber', width: 18 },
+  { header: 'Status', key: 'status', width: 11 },
   { header: 'Item Name', key: 'item', width: 28 },
   { header: 'HSN / SAC Code', key: 'hsnSac', width: 12 },
   { header: 'Quantity', key: 'quantity', width: 10 },
@@ -936,11 +937,21 @@ const TAX_COLUMNS = [
   { header: 'Net Payable Amount', key: 'net', width: 18, money: true },
 ];
 
-/** GET /api/admin/invoices/tax-report.xlsx — one row per invoice item, issued invoices only. */
+// Paid / Unpaid for an issued invoice (its payment), Cancelled for a cancelled one.
+const reportStatus = (i) => {
+  if (i.status === 'cancelled') return 'Cancelled';
+  return i.payment?.status === 'unpaid' ? 'Unpaid' : 'Paid';
+};
+
+/**
+ * GET /api/admin/invoices/tax-report.xlsx — one row per invoice item, for the same filters as the
+ * list. Cancelled invoices are listed too (Status "Cancelled") with every amount at 0, so the
+ * invoice numbers run without gaps while the totals still count issued invoices only.
+ */
 export const taxReportXlsx = async (query) => {
   await issueMissing();
   const f = parse(listFilterSchema, { ...query, page: 1, limit: 200 });
-  const invoices = await Invoice.find({ ...queryOf({ ...f, status: undefined }), status: 'issued' }).sort({ issuedAt: 1, invoiceNumber: 1 }).lean();
+  const invoices = await Invoice.find(queryOf(f)).sort({ issuedAt: 1, invoiceNumber: 1 }).lean();
   const wb = new ExcelJS.Workbook();
   wb.creator = 'Yulo Stores';
   const ws = wb.addWorksheet('Tax report', { views: [{ state: 'frozen', ySplit: 1 }] });
@@ -950,6 +961,7 @@ export const taxReportXlsx = async (query) => {
   for (const i of invoices) {
     for (const l of i.lines) {
       if (f.item && l.itemKey !== f.item) continue;
+      const amount = (paise) => (i.status === 'cancelled' ? 0 : rupees(paise));
       const row = {
         at: istDateTime(i.issuedAt),
         buyerType: i.buyer.type ?? '',
@@ -960,17 +972,18 @@ export const taxReportXlsx = async (query) => {
         gstin: i.buyer.gstin ?? '',
         storeCode: i.buyer.storeCode ?? '',
         invoiceNumber: i.invoiceNumber,
+        status: reportStatus(i),
         item: l.description ? `${l.name} — ${l.description}` : l.name,
         hsnSac: l.hsnSac ?? '',
         quantity: l.quantity,
         unit: l.unit,
-        taxable: rupees(l.taxablePaise),
-        discount: rupees(l.discountPaise),
+        taxable: amount(l.taxablePaise),
+        discount: amount(l.discountPaise),
         rate: l.gstPercent,
-        cgst: rupees(l.cgstPaise),
-        sgst: rupees(l.sgstPaise),
-        igst: rupees(l.igstPaise),
-        net: rupees(l.totalPaise),
+        cgst: amount(l.cgstPaise),
+        sgst: amount(l.sgstPaise),
+        igst: amount(l.igstPaise),
+        net: amount(l.totalPaise),
       };
       for (const k of Object.keys(totals)) totals[k] += Math.round(row[k] * 100);
       ws.addRow(row);

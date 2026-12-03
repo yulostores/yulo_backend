@@ -138,7 +138,10 @@ test('apply: "Other" needs the kind of store typed in; bad input is refused fiel
     { category: 'bakery' },
     { address: '' },
     { city: '' },
+    { city: undefined }, // city is required
     { state: 'Atlantis' },
+    { state: '' }, // state is required
+    { state: undefined },
     { hasGst: 'maybe' },
     { gstNumber: undefined }, // GST is Yes: the number is required
     { gstNumber: '' },

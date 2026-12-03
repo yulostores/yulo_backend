@@ -436,11 +436,20 @@ test('admin detail, status changes with a note, notes, resume and CSV', async ()
   assert.equal((await admin$('GET', `/${unpaid}/resume`)).status, 404);
 });
 
-test('state: saved when sent; an application without one (a form from before the State field) is still accepted', async () => {
+test('state and city are required: saved when sent; missing or blank → 400 on that field', async () => {
   const withState = await apply({ phone: '9811177001', state: 'Jharkhand' });
   assert.equal(withState.status, 201, JSON.stringify(withState.body));
   assert.equal((await JobApplication.findById(withState.body.data.application.id).lean()).state, 'Jharkhand');
-  const without = await apply({ phone: '9811177002', state: undefined });
-  assert.equal(without.status, 201, JSON.stringify(without.body));
-  assert.equal((await JobApplication.findById(without.body.data.application.id).lean()).state, null);
+  for (const [fields, field] of [
+    [{ state: undefined }, 'state'],
+    [{ state: '' }, 'state'],
+    [{ state: 'Atlantis' }, 'state'],
+    [{ city: undefined }, 'city'],
+    [{ city: '  ' }, 'city'],
+  ]) {
+    const res = await apply({ phone: '9811177002', ...fields });
+    assert.equal(res.status, 400, `${JSON.stringify(fields)}: ${JSON.stringify(res.body)}`);
+    assert.ok(res.body.details?.fieldErrors?.[field], `${field} flagged: ${JSON.stringify(res.body.details)}`);
+  }
+  assert.equal(await JobApplication.countDocuments({ phone: { $regex: '9811177002' } }), 0, 'nothing saved');
 });

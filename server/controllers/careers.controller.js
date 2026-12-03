@@ -9,8 +9,8 @@ import { asyncHandler } from '../utils/asyncHandler.js';
 import { normalizeIndianPhone } from '../utils/phone.js';
 import { GSTIN_PATTERN, INDIAN_STATES } from '../config/invoice.config.js';
 
-// The careers forms require a state; the API takes one but doesn't insist, so the forms published
-// before the State field existed keep working while both are deployed.
+// Both careers forms require the applicant's state (and city); so does the API. Applications
+// made before State was asked keep a null state.
 const STATE_NAMES = INDIAN_STATES.map((s) => s.name);
 
 // Public careers portal (yulo_careers). No accounts: the application's access token, handed out
@@ -58,7 +58,7 @@ const applicationSchema = z
     dateOfBirth: calendarDate,
     gender: z.enum(GENDERS, { message: 'Select your gender' }),
     city: z.string().trim().min(2, 'Enter your city').max(80),
-    state: optional(z.enum(STATE_NAMES, { message: 'Select your state' })),
+    state: z.preprocess(blankToUndefined, z.enum(STATE_NAMES, { message: 'Select your state' })),
     department: z.enum(JOB_DEPARTMENTS.map((d) => d.key), { message: 'Select a position' }),
     // One role, or several (up to MAX_ROLES_PER_APPLICATION) as `roles` — over multipart a
     // comma-separated list ("content_creator,influencer"), over JSON an array.
@@ -146,7 +146,7 @@ const partnerSchema = z
     otherCategory: optional(z.string().trim().min(2, 'Tell us what kind of store it is').max(80)),
     address: z.string().trim().min(5, 'Enter the address').max(300),
     city: z.string().trim().min(2, 'Enter the city').max(80),
-    state: optional(z.enum(STATE_NAMES, { message: 'Select the state' })),
+    state: z.preprocess(blankToUndefined, z.enum(STATE_NAMES, { message: 'Select the state' })),
     hasGst: z.preprocess(
       (v) => (v === 'true' || v === true ? true : v === 'false' || v === false ? false : v),
       z.boolean({ message: 'Tell us whether you have a GST number' })

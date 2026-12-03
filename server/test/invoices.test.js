@@ -249,7 +249,7 @@ test('editing keeps the number, re-prices, records the edit; the date stays in i
   assert.equal((await admin$('PATCH', `/${created._id}`, { notes: 'x' })).status, 409);
 });
 
-test('list filters and totals; PDF; the Excel tax report has every column and leaves cancelled invoices out', async () => {
+test('list filters and totals; PDF; the Excel tax report has every column and lists cancelled invoices at 0', async () => {
   await paidJobApplication();
   const { restaurant } = await makeRestaurant();
   const buyer = (await admin$('GET', `/buyers/restaurant/${restaurant._id}`)).body.data.buyer;
@@ -277,14 +277,31 @@ test('list filters and totals; PDF; the Excel tax report has every column and le
   await wb.xlsx.load(Buffer.from(await res.arrayBuffer()));
   const ws = wb.getWorksheet('Tax report');
   assert.deepEqual(ws.getRow(1).values.slice(1), [
-    'Date & Time', 'Buyer Type', 'Buyer State', 'Buyer City', 'Business Name', 'Buyer GST No.', 'Store Code', 'Invoice Number',
+    'Date & Time', 'Buyer Type', 'Buyer State', 'Buyer City', 'Business Name', 'Buyer GST No.', 'Store Code', 'Invoice Number', 'Status',
     'Item Name', 'HSN / SAC Code', 'Quantity', 'Unit', 'Taxable Amount', 'Discount', 'GST Rate %', 'CGST', 'SGST', 'IGST', 'Net Payable Amount',
   ]);
-  assert.equal(ws.rowCount, 4, 'header + 2 invoices + total');
+  assert.equal(ws.rowCount, 5, 'header + 3 invoices (one cancelled) + total');
+  assert.equal(ws.getRow(2).values[9], 'Paid', 'the job application fee');
   const qrRow = ws.getRow(3).values.slice(1);
-  assert.deepEqual(qrRow.slice(1, 13), ['Cafe', 'West Bengal', 'Kolkata', 'Brew Cafe', '19AAACB1234C1Z2', buyer.storeCode, qr.invoiceNumber, 'QR Stand', '3926', 2, 'Nos', 400]);
-  assert.equal(ws.getRow(4).values[1], 'Total');
-  assert.equal(ws.getRow(4).values[19], 500, '₹100 + ₹400');
+  assert.deepEqual(qrRow.slice(1, 14), ['Cafe', 'West Bengal', 'Kolkata', 'Brew Cafe', '19AAACB1234C1Z2', buyer.storeCode, qr.invoiceNumber, 'Paid', 'QR Stand', '3926', 2, 'Nos', 400]);
+  const goneRow = ws.getRow(4).values.slice(1);
+  assert.equal(goneRow[7], gone.invoiceNumber);
+  assert.equal(goneRow[8], 'Cancelled');
+  assert.deepEqual([goneRow[13], goneRow[14], goneRow[16], goneRow[17], goneRow[18], goneRow[19]], [0, 0, 0, 0, 0, 0], 'every amount of a cancelled invoice is 0');
+  assert.equal(ws.getRow(5).values[1], 'Total');
+  assert.equal(ws.getRow(5).values[20], 500, '₹100 + ₹400; the cancelled one adds nothing');
+
+  // Same filters as the list: Cancelled only → just that row; an unpaid manual invoice says Unpaid.
+  const only = new ExcelJS.Workbook();
+  await only.xlsx.load(Buffer.from(await (await fetch(`${srv.base}/api/admin/invoices/tax-report.xlsx?status=cancelled`, { headers: adminHeaders })).arrayBuffer()));
+  const onlyWs = only.getWorksheet('Tax report');
+  assert.equal(onlyWs.rowCount, 3, 'header + the cancelled invoice + total');
+  assert.equal(onlyWs.getRow(2).values[9], 'Cancelled');
+  const unpaid = (await admin$('POST', '', { buyer, lines: [{ itemKey: 'qr_stand', quantity: 1, unitPricePaise: 5_000, gstPercent: 0 }], payment: { status: 'unpaid' } })).body.data.invoice;
+  const third = new ExcelJS.Workbook();
+  await third.xlsx.load(Buffer.from(await (await fetch(`${srv.base}/api/admin/invoices/tax-report.xlsx?status=issued`, { headers: adminHeaders })).arrayBuffer()));
+  const unpaidRow = third.getWorksheet('Tax report').getRows(2, 3).find((r) => r.values[8] === unpaid.invoiceNumber);
+  assert.equal(unpaidRow.values[9], 'Unpaid');
 });
 
 test('settings: supplier, prefix and item HSN/rate edits apply to new invoices only', async () => {
