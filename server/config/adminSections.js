@@ -79,3 +79,16 @@ export const sectionsAllow = (sections, method, path) => {
     .filter((r) => r.prefix.length === longest)
     .some((r) => sections.includes(r.section) && (!r.readOnly || isRead));
 };
+
+// Team accounts (admin_member) may not download data: no CSV / Excel export, report or PDF —
+// only the super admin can. Viewing stays open (documents, résumés and attachments are shown
+// inside the portal through their own /file, /resume and /attachments routes, which are not
+// matched here). `path` is relative to /api/admin, as in sectionsAllow.
+const DOWNLOAD_PATHS = [
+  /\/export(\.csv|\.xlsx)?$/, //   …/export, …/export.csv, …/export.xlsx, …/history/export
+  /\.(csv|xlsx|pdf)$/, //            tax-report.xlsx, receipt.pdf, …
+  /\/pdf$/, //                       invoice, seller bill and payout statement PDFs
+  /^\/finance\/payout-batches\/[^/]+\/file$/, // the bank bulk-payment file
+];
+
+export const isDownloadPath = (path) => DOWNLOAD_PATHS.some((rx) => rx.test(path));

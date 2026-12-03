@@ -198,3 +198,41 @@ test('the super admin still reaches everything and signs in with email + passwor
   assert.equal((await asSuper('GET', '/me')).body.data.sections, null);
   for (const path of ['/stores', '/sellers', '/team/roles']) assert.equal((await asSuper('GET', path)).status, 200, path);
 });
+
+test('team accounts cannot download data (exports, reports, PDFs), even with every page; the super admin can', async () => {
+  const role = await makeRole('Everything', ADMIN_SECTIONS.map((s) => s.key));
+  await makeMember(role._id);
+  const s = await signIn();
+  const call = (headers, path) => srv.request('GET', `/api/admin${path}`, { headers });
+
+  const downloads = [
+    '/job-applications/export.csv',
+    '/partner-applications/export.csv',
+    '/coupons/export.csv',
+    '/seller-bills/export.csv',
+    '/seller-bills/6b0000000000000000000001/pdf',
+    '/transactions/export.xlsx',
+    '/invoices/tax-report.xlsx',
+    '/invoices/6b0000000000000000000001/pdf',
+    '/finance/restaurant-payouts/daily/export.xlsx',
+    '/finance/payouts/history/export',
+    '/finance/payouts/6b0000000000000000000001/pdf',
+    '/finance/payouts/6b0000000000000000000001/receipt.pdf',
+    '/finance/settlements/export',
+    '/finance/settlements/6b0000000000000000000001/export',
+    '/finance/payout-batches/6b0000000000000000000001/file',
+  ];
+  for (const path of downloads) {
+    const res = await call(s.headers, path);
+    assert.equal(res.status, 403, path);
+    assert.equal(res.body.code, 'NO_DOWNLOAD', path);
+  }
+  // The pages themselves still work for the team account.
+  for (const path of ['/job-applications', '/partner-applications', '/transactions', '/invoices', '/coupons', '/seller-bills']) {
+    assert.equal((await call(s.headers, path)).status, 200, path);
+  }
+  // The super admin still downloads.
+  for (const path of ['/job-applications/export.csv', '/partner-applications/export.csv', '/transactions/export.xlsx', '/invoices/tax-report.xlsx']) {
+    assert.equal((await call(superH, path)).status, 200, path);
+  }
+});

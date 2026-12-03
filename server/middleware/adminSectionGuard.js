@@ -1,6 +1,6 @@
 import User from '../models/User.js';
 import AdminRole from '../models/AdminRole.js';
-import { sectionsAllow } from '../config/adminSections.js';
+import { isDownloadPath, sectionsAllow } from '../config/adminSections.js';
 import { ApiError } from '../utils/ApiError.js';
 
 // Behind authenticate on /api/admin/*. The super admin ('admin') passes everywhere. A team
@@ -23,6 +23,10 @@ export const adminSectionGuard = async (req, _res, next) => {
       return next();
     }
     if (req.user?.role !== 'admin_member') throw new ApiError(403, 'FORBIDDEN', 'Insufficient role');
+    // Downloads (exports, reports, PDFs) are for the super admin only, whatever the role grants.
+    if (isDownloadPath(req.path)) {
+      throw new ApiError(403, 'NO_DOWNLOAD', 'Only the super admin can download data.');
+    }
     req.adminSections = await loadMemberSections(req.user._id);
     if (OPEN_TO_MEMBERS.has(req.path) || sectionsAllow(req.adminSections, req.method, req.path)) return next();
     throw new ApiError(403, 'NO_ACCESS', "Your role doesn't include this page. Ask the super admin for access.");
