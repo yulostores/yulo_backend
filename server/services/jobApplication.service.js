@@ -472,9 +472,17 @@ const listFilter = ({ q, department, role, status, gender, city, called, interes
   return filter;
 };
 
+const fullFilter = async (filters) => ({ ...listFilter(filters), ...(await followUp.duplicatePhoneFilter(JobApplication, filters.duplicate)) });
+
+// The detail with the other applications that use the same mobile number.
+const detailOut = async (a) => {
+  const samePhone = await followUp.samePhoneOthers(JobApplication, a, (o) => ({ name: o.fullName, label: positionLabels(o).roleLabel }));
+  return { ...adminDetailView(a), samePhoneCount: samePhone.length, samePhone };
+};
+
 /** GET /api/admin/job-applications */
 export const adminList = async ({ page = 1, limit = 20, ...filters }) => {
-  const filter = listFilter(filters);
+  const filter = await fullFilter(filters);
   const [rows, total, counts] = await Promise.all([
     JobApplication.find(filter)
       .sort({ submittedAt: -1, createdAt: -1 })
@@ -485,7 +493,7 @@ export const adminList = async ({ page = 1, limit = 20, ...filters }) => {
     JobApplication.aggregate([{ $match: { deletedAt: null } }, { $group: { _id: '$status', n: { $sum: 1 } } }]),
   ]);
   return {
-    applications: rows.map(adminListView),
+    applications: await followUp.withSamePhoneCounts(JobApplication, rows, adminListView),
     total,
     page,
     limit,
@@ -501,7 +509,7 @@ const loadForAdmin = async (id) => {
 };
 
 /** GET /api/admin/job-applications/:id */
-export const adminDetail = async (id) => adminDetailView(await loadForAdmin(id));
+export const adminDetail = async (id) => detailOut(await loadForAdmin(id));
 
 /** PATCH /api/admin/job-applications/:id/status  { status, note? } */
 export const setStatus = async (id, adminId, { status, note }) => {
@@ -514,7 +522,7 @@ export const setStatus = async (id, adminId, { status, note }) => {
   if (note) update.$push = { notes: { text: note, status, by: adminId, at } };
   const updated = await JobApplication.findByIdAndUpdate(id, update, { new: true }).lean();
   await logActivity({ adminId, action: 'job_application_status', targetType: 'job_application', targetId: application._id, metadata: { from: application.status, to: status } });
-  return adminDetailView(updated);
+  return detailOut(updated);
 };
 
 /** POST /api/admin/job-applications/:id/notes  { text } */
@@ -525,7 +533,7 @@ export const addNote = async (id, adminId, text) => {
     { $push: { notes: { text, by: adminId, at: now() } } },
     { new: true }
   ).lean();
-  return adminDetailView(updated);
+  return detailOut(updated);
 };
 
 /** The résumé as a document streamDocument() can serve. */
@@ -539,11 +547,13 @@ const EXPORT_LIMIT = 5000;
 
 /** GET /api/admin/job-applications/export.csv — the filtered list, newest first. */
 export const exportCsv = async (filters) => {
-  const rows = await JobApplication.find(listFilter(filters)).sort({ submittedAt: -1, createdAt: -1 }).limit(EXPORT_LIMIT).lean();
+  const rows = await JobApplication.find(await fullFilter(filters)).sort({ submittedAt: -1, createdAt: -1 }).limit(EXPORT_LIMIT).lean();
+  const counted = new Map((await followUp.withSamePhoneCounts(JobApplication, rows, (a) => ({ id: String(a._id) }))).map((r) => [r.id, r.samePhoneCount]));
   const header = [
     'Application No', 'Submitted', 'Full Name', 'Mobile', 'Alternate Mobile', 'Date of Birth', 'Age', 'Gender', 'City', 'State',
     'Position', 'Roles', 'Expected Salary Min', 'Expected Salary Max', 'Current Salary', 'Available From',
     'Education', 'Experience (years)', 'Experience', 'Resume', 'Status', 'Fee Paid', 'Called', 'Marked', 'Interest',
+    'Number Already Exists',
   ];
   const lines = rows.map((a) => {
     const labels = positionLabels(a);
@@ -554,6 +564,7 @@ export const exportCsv = async (filters) => {
       a.education ? educationLabel(a.education) : '', a.experienceYears ?? '', a.experience ?? '',
       a.resume?.url ? 'Yes' : 'No', a.status, a.payment?.status === 'paid' ? 'Yes' : 'No',
       a.followUp?.calledAt ? 'Yes' : 'No', a.followUp?.markedAt ? 'Yes' : 'No', INTEREST_LABEL[a.followUp?.interest] ?? '',
+      counted.get(String(a._id)) ? `Yes (${counted.get(String(a._id)) + 1} applications)` : 'No',
     ].map(csvCell).join(',');
   });
   return [header.map(csvCell).join(','), ...lines].join('\r\n');
@@ -566,13 +577,13 @@ const INTEREST_LABEL = { interested: 'Interested', not_interested: 'Not interest
 // ── Follow-up: called, interested / not, delete unpaid (services/applicationFollowUp.service.js) ──
 
 /** POST …/:id/call { called } */
-export const markCalled = async (id, adminId, called) => adminDetailView(await followUp.setCalled(MODEL, id, adminId, called));
+export const markCalled = async (id, adminId, called) => detailOut(await followUp.setCalled(MODEL, id, adminId, called));
 
 /** PATCH …/:id/interest { interest } */
 /** Mark / unmark (job applications only). */
-export const setMarked = async (id, adminId, marked) => adminDetailView(await followUp.setMarked(MODEL, id, adminId, marked));
+export const setMarked = async (id, adminId, marked) => detailOut(await followUp.setMarked(MODEL, id, adminId, marked));
 
-export const setInterest = async (id, adminId, interest) => adminDetailView(await followUp.setInterest(MODEL, id, adminId, interest));
+export const setInterest = async (id, adminId, interest) => detailOut(await followUp.setInterest(MODEL, id, adminId, interest));
 
 /** DELETE …/:id — only while the fee is unpaid. */
 export const deleteApplication = (id, adminId) => followUp.deleteUnpaid(MODEL, id, adminId, TARGET);

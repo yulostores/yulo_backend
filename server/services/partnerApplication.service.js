@@ -320,19 +320,27 @@ const listFilter = ({ q, category, status, city, called, interest } = {}) => {
   return filter;
 };
 
+const fullFilter = async (filters) => ({ ...listFilter(filters), ...(await followUp.duplicatePhoneFilter(PartnerApplication, filters.duplicate)) });
+
+// The detail with the other applications that use the same owner mobile number.
+const detailOut = async (a) => {
+  const samePhone = await followUp.samePhoneOthers(PartnerApplication, a, (o) => ({ name: o.businessName, label: o.ownerName }));
+  return { ...adminDetailView(a), samePhoneCount: samePhone.length, samePhone };
+};
+
 /** GET /api/admin/partner-applications — newest first, with counts per status. */
 export const adminList = async ({ page = 1, limit = 20, ...filters }) => {
   const p = Math.max(1, Number.parseInt(page, 10) || 1);
   const l = Math.min(100, Math.max(1, Number.parseInt(limit, 10) || 20));
-  const filter = listFilter(filters);
+  const filter = await fullFilter(filters);
   const [rows, total, counts] = await Promise.all([
     PartnerApplication.find(filter).sort({ submittedAt: -1, createdAt: -1 }).skip((p - 1) * l).limit(l).lean(),
     PartnerApplication.countDocuments(filter),
-    PartnerApplication.aggregate([{ $match: listFilter({ ...filters, status: undefined }) }, { $group: { _id: '$status', n: { $sum: 1 } } }]),
+    PartnerApplication.aggregate([{ $match: await fullFilter({ ...filters, status: undefined }) }, { $group: { _id: '$status', n: { $sum: 1 } } }]),
   ]);
   const byStatus = Object.fromEntries(PARTNER_APPLICATION_STATUSES.map((s) => [s, 0]));
   for (const c of counts) byStatus[c._id] = c.n;
-  return { applications: rows.map(adminListView), total, page: p, pages: Math.ceil(total / l), counts: byStatus, categories: PARTNER_CATEGORIES };
+  return { applications: await followUp.withSamePhoneCounts(PartnerApplication, rows, adminListView), total, page: p, pages: Math.ceil(total / l), counts: byStatus, categories: PARTNER_CATEGORIES };
 };
 
 const loadForAdmin = async (id) => {
@@ -342,7 +350,7 @@ const loadForAdmin = async (id) => {
   return a;
 };
 
-export const adminDetail = async (id) => adminDetailView(await loadForAdmin(id));
+export const adminDetail = async (id) => detailOut(await loadForAdmin(id));
 
 /** PATCH …/:id/status { status, note? } — only paid applications move through review. */
 export const setStatus = async (id, adminId, { status, note }) => {
@@ -353,7 +361,7 @@ export const setStatus = async (id, adminId, { status, note }) => {
   const push = note?.trim() ? { notes: { text: note.trim(), status, by: adminId, at: now() } } : null;
   const updated = await PartnerApplication.findByIdAndUpdate(id, { $set: set, ...(push ? { $push: push } : {}) }, { new: true }).lean();
   await logActivity({ adminId, action: 'PARTNER_APPLICATION_STATUS', targetType: 'partner_application', targetId: id, metadata: { from: a.status, to: status } });
-  return adminDetailView(updated);
+  return detailOut(updated);
 };
 
 /** POST …/:id/notes { text } */
@@ -366,15 +374,17 @@ export const addNote = async (id, adminId, text) => {
     { $push: { notes: { text: clean.slice(0, 2000), by: adminId, at: now() } } },
     { new: true }
   ).lean();
-  return adminDetailView(updated);
+  return detailOut(updated);
 };
 
 /** GET …/export.csv — the filtered list. */
 export const exportCsv = async (filters) => {
-  const rows = await PartnerApplication.find(listFilter(filters)).sort({ submittedAt: -1, createdAt: -1 }).limit(5000).lean();
+  const rows = await PartnerApplication.find(await fullFilter(filters)).sort({ submittedAt: -1, createdAt: -1 }).limit(5000).lean();
+  const counted = new Map((await followUp.withSamePhoneCounts(PartnerApplication, rows, (a) => ({ id: String(a._id) }))).map((r) => [r.id, r.samePhoneCount]));
   const header = [
     'Application No', 'Submitted', 'Business Name', 'Category', 'Address', 'City', 'State', 'GST', 'GST Number', 'Employees',
     'Owner Name', 'Owner Mobile', 'Alternate Mobile', 'Questions', 'Status', 'Fee Paid', 'Called', 'Interest',
+    'Number Already Exists',
   ];
   const lines = rows.map((a) =>
     [
@@ -382,6 +392,7 @@ export const exportCsv = async (filters) => {
       a.city, a.state ?? '', a.hasGst ? 'Yes' : 'No', a.gstNumber ?? '', a.employees, a.ownerName, a.phone, a.alternatePhone ?? '', a.questions ?? '',
       a.status, a.payment?.status === 'paid' ? 'Yes' : 'No',
       a.followUp?.calledAt ? 'Yes' : 'No', INTEREST_LABEL[a.followUp?.interest] ?? '',
+      counted.get(String(a._id)) ? `Yes (${counted.get(String(a._id)) + 1} applications)` : 'No',
     ].map(csvCell).join(',')
   );
   return [header.map(csvCell).join(','), ...lines].join('\r\n');
@@ -394,10 +405,10 @@ const INTEREST_LABEL = { interested: 'Interested', not_interested: 'Not interest
 // ── Follow-up: called, interested / not, delete unpaid (services/applicationFollowUp.service.js) ──
 
 /** POST …/:id/call { called } */
-export const markCalled = async (id, adminId, called) => adminDetailView(await followUp.setCalled(MODEL, id, adminId, called));
+export const markCalled = async (id, adminId, called) => detailOut(await followUp.setCalled(MODEL, id, adminId, called));
 
 /** PATCH …/:id/interest { interest } */
-export const setInterest = async (id, adminId, interest) => adminDetailView(await followUp.setInterest(MODEL, id, adminId, interest));
+export const setInterest = async (id, adminId, interest) => detailOut(await followUp.setInterest(MODEL, id, adminId, interest));
 
 /** DELETE …/:id — only while the fee is unpaid. */
 export const deleteApplication = (id, adminId) => followUp.deleteUnpaid(MODEL, id, adminId, TARGET);

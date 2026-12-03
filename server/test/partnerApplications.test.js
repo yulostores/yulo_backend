@@ -244,3 +244,23 @@ test('GST number: required when GST is Yes, upper-cased, dropped when No; shown 
   const detail = await admin$('GET', `/${lower.body.data.application.id}`);
   assert.equal(detail.body.data.application.gstNumber, '23ABCDE1234F1Z5');
 });
+
+test('admin: an owner mobile used by more than one application is marked — list, filter, detail and CSV', async () => {
+  const draft = (await apply({ phone: '9811166001', businessName: 'First Try Salon' })).body.data; // unpaid
+  const paid = await submitted({ phone: '9811166001', businessName: 'Second Try Salon' });
+  const single = await submitted({ phone: '9811166002', businessName: 'Only Salon' });
+
+  const list = (await admin$('GET', '?limit=50')).body.data.applications;
+  assert.equal(list.find((r) => r._id === paid.id).samePhoneCount, 1);
+  assert.equal(list.find((r) => r._id === draft.application.id).samePhoneCount, 1);
+  assert.equal(list.find((r) => r._id === single.id).samePhoneCount, 0);
+  const dup = (await admin$('GET', '?duplicate=yes&limit=50')).body.data;
+  assert.deepEqual(dup.applications.map((r) => r._id).sort(), [paid.id, draft.application.id].sort());
+
+  const detail = (await admin$('GET', `/${paid.id}`)).body.data.application;
+  assert.deepEqual(detail.samePhone.map((o) => [o.id, o.name, o.paid]), [[draft.application.id, 'First Try Salon', false]]);
+
+  const csv = await (await fetch(`${srv.base}/api/admin/partner-applications/export.csv`, { headers: adminHeaders })).text();
+  assert.match(csv.split('\r\n')[0], /Number Already Exists/);
+  assert.match(csv, /Second Try Salon[^\r]*Yes \(2 applications\)/);
+});

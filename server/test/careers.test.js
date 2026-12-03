@@ -453,3 +453,38 @@ test('state and city are required: saved when sent; missing or blank → 400 on 
   }
   assert.equal(await JobApplication.countDocuments({ phone: { $regex: '9811177002' } }), 0, 'nothing saved');
 });
+
+test('admin: a mobile number used by more than one application is marked — list, filter, detail and CSV', async () => {
+  const a1 = await submitted({ phone: '9811155001' });
+  const a2 = await submitted({ phone: '9811155001', department: 'designing', role: 'video_editor' });
+  const draft = (await apply({ phone: '9811155001', department: 'designing', role: 'canva_designer' })).body.data; // unpaid
+  const single = await submitted({ phone: '9811155002' });
+
+  const list = (await admin$('GET', '?limit=50')).body.data.applications;
+  const row = (id) => list.find((r) => r._id === id);
+  assert.equal(row(a1.id).samePhoneCount, 2, 'the paid one and the unpaid draft');
+  assert.equal(row(a2.id).samePhoneCount, 2);
+  assert.equal(row(single.id).samePhoneCount, 0);
+
+  const dup = (await admin$('GET', '?duplicate=yes&limit=50')).body.data.applications.map((r) => r._id).sort();
+  assert.deepEqual(dup, [a1.id, a2.id, draft.application.id].sort());
+  const notDup = (await admin$('GET', '?duplicate=no&limit=50')).body.data.applications.map((r) => r._id);
+  assert.ok(notDup.includes(single.id) && !notDup.includes(a1.id));
+
+  const detail = (await admin$('GET', `/${a1.id}`)).body.data.application;
+  assert.equal(detail.samePhoneCount, 2);
+  assert.deepEqual(detail.samePhone.map((o) => o.id).sort(), [a2.id, draft.application.id].sort());
+  assert.equal(detail.samePhone.find((o) => o.id === a2.id).paid, true);
+  assert.match(detail.samePhone.find((o) => o.id === a2.id).label, /Video Editor/);
+  // Actions return the same shape (the screen replaces its copy with it).
+  assert.equal((await admin$('POST', `/${a1.id}/call`, { called: true })).body.data.application.samePhoneCount, 2);
+
+  // Deleting the unpaid draft takes it out of the count.
+  await admin$('DELETE', `/${draft.application.id}`);
+  assert.equal((await admin$('GET', `/${a1.id}`)).body.data.application.samePhoneCount, 1);
+
+  const csv = await (await fetch(`${srv.base}/api/admin/job-applications/export.csv`, { headers: adminHeaders })).text();
+  assert.match(csv.split('\r\n')[0], /Number Already Exists/);
+  assert.match(csv, /9811155001[^\r]*Yes \(2 applications\)/);
+  assert.match(csv, /9811155002[^\r]*,No\b/);
+});

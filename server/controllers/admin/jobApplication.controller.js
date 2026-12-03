@@ -23,6 +23,8 @@ const filtersSchema = z.object({
   city: z.preprocess(blank, z.string().trim().max(80).optional()),
   called: z.preprocess(blank, z.enum(['yes', 'no']).optional()),
   interest: z.preprocess(blank, z.enum(['interested', 'not_interested', 'none']).optional()),
+  // Same mobile number used by other applications: 'yes' | 'no'.
+  duplicate: z.preprocess(blank, z.enum(['yes', 'no']).optional()),
   marked: z.preprocess(blank, z.enum(['yes', 'no']).optional()),
 });
 

@@ -100,3 +100,57 @@ export const deleteUnpaid = async (Model, id, adminId, targetType) => {
   await logActivity({ adminId, action: `${targetType}_deleted`, targetType, targetId: deleted._id, metadata: {} });
   return { deleted: true };
 };
+
+// ── Same mobile number on several entries ─────────────────────────────────────
+//
+// Anyone may apply more than once with one mobile number; the super admin just sees it: each list
+// row carries samePhoneCount (how many OTHER entries — paid or not, deleted ones left out — use this
+// number), the detail lists those entries, and the list can be filtered to them (duplicate 'yes' |
+// 'no').
+
+/** phone → how many entries (deleted left out) use it, for the given numbers. */
+const phoneTotals = async (Model, phones) => {
+  const list = [...new Set(phones.filter(Boolean))];
+  if (!list.length) return new Map();
+  const rows = await Model.aggregate([
+    { $match: { phone: { $in: list }, deletedAt: null } },
+    { $group: { _id: '$phone', n: { $sum: 1 } } },
+  ]);
+  return new Map(rows.map((r) => [r._id, r.n]));
+};
+
+/** Adds samePhoneCount (other entries with the same number) to each viewed row. */
+export const withSamePhoneCounts = async (Model, docs, view) => {
+  const totals = await phoneTotals(Model, docs.map((d) => d.phone));
+  return docs.map((d) => ({ ...view(d), samePhoneCount: Math.max(0, (totals.get(d.phone) ?? 1) - 1) }));
+};
+
+/** The other entries with this entry's number, newest first (at most 20), shaped by `view`. */
+export const samePhoneOthers = async (Model, doc, view) => {
+  const others = await Model.find({ phone: doc.phone, deletedAt: null, _id: { $ne: doc._id } })
+    .sort({ createdAt: -1 })
+    .limit(20)
+    .lean();
+  return others.map((o) => ({
+    id: String(o._id),
+    applicationNumber: o.applicationNumber ?? null,
+    paid: o.payment?.status === 'paid',
+    status: o.status,
+    createdAt: o.createdAt,
+    submittedAt: o.submittedAt ?? null,
+    ...view(o),
+  }));
+};
+
+/** List filter: 'yes' → only numbers used by more than one entry, 'no' → only numbers used once. */
+export const duplicatePhoneFilter = async (Model, duplicate) => {
+  if (duplicate !== 'yes' && duplicate !== 'no') return {};
+  const phones = (
+    await Model.aggregate([
+      { $match: { deletedAt: null } },
+      { $group: { _id: '$phone', n: { $sum: 1 } } },
+      { $match: { n: { $gt: 1 } } },
+    ])
+  ).map((r) => r._id);
+  return { phone: duplicate === 'yes' ? { $in: phones } : { $nin: phones } };
+};
