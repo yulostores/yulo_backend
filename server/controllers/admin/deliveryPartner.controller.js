@@ -70,6 +70,7 @@ export const create = asyncHandler(async (req, res) => {
     vehicleModel, vehicleNumber, vehicleType, vehicleRcNumber, insuranceProvider,
     insuranceNumber, insuranceValidTill,
     bankName, accountHolderName, accountNumber, accountType, ifscCode, branchName, upiId,
+    fleetType,
   } = req.body;
 
   // fullName/email are no longer `required` on the schema (self-registered partners start with
@@ -77,6 +78,11 @@ export const create = asyncHandler(async (req, res) => {
   if (!fullName || !email || !phone) {
     throw new ApiError(400, 'VALIDATION_ERROR', 'fullName, email, and phone are required');
   }
+  // Veg / Non-veg fleet ('standard' = Non-veg). Older admin screens send none → Non-veg, as before.
+  if (fleetType !== undefined && fleetType !== '' && !['veg', 'standard'].includes(fleetType)) {
+    throw new ApiError(400, 'VALIDATION_ERROR', 'Choose the fleet: Veg or Non-veg', { fieldErrors: { fleetType: ['Choose Veg or Non-veg'] } });
+  }
+  const chosenFleet = fleetType === 'veg' || fleetType === 'standard' ? fleetType : null;
 
   const partnerData = {
     fullName,
@@ -87,6 +93,7 @@ export const create = asyncHandler(async (req, res) => {
     emergencyPhone,
     aadharNumber,
     panNumber,
+    ...(chosenFleet ? { fleetType: chosenFleet, fleetTypeChosenAt: new Date() } : {}),
     vehicle: {
       model: vehicleModel,
       number: vehicleNumber,

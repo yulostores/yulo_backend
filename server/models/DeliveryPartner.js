@@ -85,7 +85,12 @@ const deliveryPartnerSchema = new mongoose.Schema(
     verificationNotes: { type: String },
     verifiedAt: { type: Date },
     verifiedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+    // Veg / Non-veg ('standard') fleet. Chosen by the rider at first onboarding (vehicle step) or by
+    // the super admin when adding a partner; changed later only through a fleet change request.
     fleetType: { type: String, enum: ['veg', 'standard'], default: 'standard' },
+    // When that choice was made — null for riders onboarded before the choice existed (they stay
+    // 'standard' by default). Lets the app tell "chose Non-veg" from "never asked".
+    fleetTypeChosenAt: { type: Date, default: null },
     // Single flat in-progress state, not per-module records — OnboardingContext.jsx's single
     // `training` object (not a map/array) confirms a partner only ever has ONE current module in
     // flight, never concurrent tracks. The ordered module list itself (ids/labels/durations)

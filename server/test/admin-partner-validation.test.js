@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { startMemoryMongo } from '../test-utils/memoryMongo.mjs';
 
 const { startTestServer } = await import('../test-utils/appHarness.mjs');
-const { generateTokens } = await import('../services/auth.service.js');
+const { generateTokens, generatePartnerTokens } = await import('../services/auth.service.js');
 const { default: User } = await import('../models/User.js');
 const { default: DeliveryPartner } = await import('../models/DeliveryPartner.js');
 
@@ -80,4 +80,56 @@ test('a rider saved with an old-format value can still have other fields edited'
   assert.equal(res.status, 200, JSON.stringify(res.body));
   const bad = await srv.request('PATCH', `/api/admin/delivery-partners/${id}`, { headers: admin, body: { aadharNumber: '5678' } });
   assert.equal(bad.status, 400);
+});
+
+test('admin adding a partner chooses the fleet: Veg or Non-veg (standard); a bad value is refused', async () => {
+  const veg = await create({ fleetType: 'veg' });
+  assert.equal(veg.status, 201, JSON.stringify(veg.body));
+  let p = await DeliveryPartner.findById(veg.body.data.partner._id).lean();
+  assert.equal(p.fleetType, 'veg');
+  assert.ok(p.fleetTypeChosenAt);
+
+  const nonVeg = await create({ fleetType: 'standard', phone: '9000000092', email: 'r2@test.local' });
+  p = await DeliveryPartner.findById(nonVeg.body.data.partner._id).lean();
+  assert.equal(p.fleetType, 'standard');
+  assert.ok(p.fleetTypeChosenAt);
+
+  const bad = await create({ fleetType: 'vegan', phone: '9000000093', email: 'r3@test.local' });
+  assert.equal(bad.status, 400);
+  assert.ok(bad.body.details.fieldErrors.fleetType);
+
+  // An older screen that sends no fleet: Non-veg, as before, marked not chosen.
+  const none = await create({ phone: '9000000094', email: 'r4@test.local' });
+  p = await DeliveryPartner.findById(none.body.data.partner._id).lean();
+  assert.equal(p.fleetType, 'standard');
+  assert.equal(p.fleetTypeChosenAt, null);
+});
+
+test('rider onboarding: Veg / Non-veg is chosen on the vehicle step; after approval it only changes by request', async () => {
+  const partner = await DeliveryPartner.create({ phone: '9000000095', verificationStatus: 'pending_documents' });
+  const ph = { authorization: `Bearer ${generatePartnerTokens(partner._id).accessToken}` };
+  const vehicle = { vehicle: { model: 'Activa', number: 'JH02AB1234', type: '2_wheeler' } };
+  const save = (body) => srv.request('PATCH', '/api/partner/onboarding/vehicle', { headers: ph, body });
+
+  assert.equal((await save({ ...vehicle, fleetType: 'veg' })).status, 200);
+  let p = await DeliveryPartner.findById(partner._id).lean();
+  assert.equal(p.fleetType, 'veg');
+  assert.ok(p.fleetTypeChosenAt);
+
+  // Still onboarding: the rider can change their mind.
+  assert.equal((await save({ ...vehicle, fleetType: 'standard' })).status, 200);
+  assert.equal((await DeliveryPartner.findById(partner._id).lean()).fleetType, 'standard');
+
+  assert.equal((await save({ ...vehicle, fleetType: 'meat' })).status, 400, 'only veg / standard');
+
+  // Approved: the same value is fine (the form re-sends it); a different one needs a change request.
+  await DeliveryPartner.updateOne({ _id: partner._id }, { $set: { verificationStatus: 'approved' } });
+  assert.equal((await save({ ...vehicle, fleetType: 'standard' })).status, 200);
+  const switched = await save({ ...vehicle, fleetType: 'veg' });
+  assert.equal(switched.status, 409);
+  assert.equal(switched.body.code, 'FLEET_CHANGE_REQUIRED');
+  assert.equal((await DeliveryPartner.findById(partner._id).lean()).fleetType, 'standard');
+  // Sending no fleet (the profile edit form) leaves it alone.
+  assert.equal((await save(vehicle)).status, 200);
+  assert.equal((await DeliveryPartner.findById(partner._id).lean()).fleetType, 'standard');
 });

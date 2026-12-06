@@ -117,6 +117,8 @@ const vehicleSchema = z.object({
     insuranceNumber: z.string().optional(),
     insuranceValidTill: z.coerce.date().optional(),
   }),
+  // Veg / Non-veg fleet, chosen on this step at first onboarding ('standard' = Non-veg).
+  fleetType: z.enum(['veg', 'standard']).optional(),
 });
 
 export const updateVehicle = asyncHandler(async (req, res) => {
@@ -125,11 +127,9 @@ export const updateVehicle = asyncHandler(async (req, res) => {
     throw new ApiError(400, 'VALIDATION_ERROR', 'Invalid vehicle details', result.error.flatten());
   }
 
-  // fleetType is intentionally NOT accepted here. Delivery-Partner/src/screens/onboarding/
-  // VehicleDetailsForm.jsx (checked before writing this) has no fleet-type selection UI at all —
-  // fleetType only appears post-onboarding (Home, Profile, FleetChangeRequest, VegCheckpoint,
-  // IncomingOrder). It keeps its schema default ('standard') through onboarding; changing it is
-  // the FleetChangeRequest flow (Step 11) or an admin action, not part of onboarding.
+  // fleetType (Veg / Non-veg) is picked on this step during onboarding, before the partner is
+  // approved — it is reviewed with the rest of the application. Once approved it is fixed here:
+  // a change goes through the fleet change request (admin decides), never this form.
   const partner = await DeliveryPartner.findById(req.partner._id);
   if (!partner) throw new ApiError(404, 'NOT_FOUND', 'Delivery partner not found');
 
@@ -137,6 +137,21 @@ export const updateVehicle = asyncHandler(async (req, res) => {
     const newValue = result.data.vehicle[field];
     return newValue !== undefined && !valuesEqual(newValue, partner.vehicle?.[field]);
   });
+
+  const { fleetType } = result.data;
+  if (fleetType !== undefined) {
+    if (partner.verificationStatus === 'approved' && fleetType !== partner.fleetType) {
+      throw new ApiError(
+        409,
+        'FLEET_CHANGE_REQUIRED',
+        'Your fleet is already set. To switch between Veg and Non-veg, send a fleet change request from your profile.'
+      );
+    }
+    if (partner.verificationStatus !== 'approved') {
+      partner.fleetType = fleetType;
+      partner.fleetTypeChosenAt = new Date();
+    }
+  }
 
   partner.vehicle = result.data.vehicle;
   revertApprovalIfNeeded(partner, changedSensitiveFields);
