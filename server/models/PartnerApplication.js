@@ -38,6 +38,10 @@ const partnerApplicationSchema = new mongoose.Schema(
     phone: { type: String, required: true }, // owner's contact, 10 digits
     alternatePhone: { type: String, default: null },
     questions: { type: String, trim: true, default: null },
+    // Reference ID: the employee ID of the Yulo team member who referred this business (Team & roles).
+    // Typed by the applicant (optional) or added / changed later by the super admin.
+    referenceId: { type: String, trim: true, uppercase: true, default: null },
+    referenceSetBy: { type: String, enum: ['applicant', 'admin', null], default: null },
 
     status: { type: String, enum: PARTNER_APPLICATION_STATUSES, default: 'pending_payment' },
     statusChangedAt: { type: Date, default: null },
@@ -63,6 +67,7 @@ const partnerApplicationSchema = new mongoose.Schema(
 
 partnerApplicationSchema.index({ applicationNumber: 1 }, { unique: true, partialFilterExpression: { applicationNumber: { $type: 'string' } } });
 partnerApplicationSchema.index({ 'payment.razorpayOrderId': 1 });
+partnerApplicationSchema.index({ referenceId: 1 }, { sparse: true });
 partnerApplicationSchema.index({ 'payment.razorpayOrderHistory': 1 });
 partnerApplicationSchema.index({ 'payment.razorpayPaymentId': 1 }, { sparse: true });
 partnerApplicationSchema.index({ status: 1, submittedAt: -1 });

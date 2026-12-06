@@ -24,6 +24,7 @@ const { default: PartnerApplication } = await import('../models/PartnerApplicati
 const { default: StrayPayment } = await import('../models/StrayPayment.js');
 const { default: WebhookEvent } = await import('../models/WebhookEvent.js');
 const { default: User } = await import('../models/User.js');
+const { default: AdminRole } = await import('../models/AdminRole.js');
 
 let mongo;
 let srv;
@@ -263,4 +264,51 @@ test('admin: an owner mobile used by more than one application is marked — lis
   const csv = await (await fetch(`${srv.base}/api/admin/partner-applications/export.csv`, { headers: adminHeaders })).text();
   assert.match(csv.split('\r\n')[0], /Number Already Exists/);
   assert.match(csv, /Second Try Salon[^\r]*Yes \(2 applications\)/);
+});
+
+test('Reference ID: optional on the form, must be a team member employee ID; super admin adds / changes / clears it; list, filter, CSV', async () => {
+  await User.create({ name: 'Ravi Sales', role: 'admin_member', adminPhone: '9811100031', employeeId: 'YS001' });
+  await User.create({ name: 'Sita Sales', role: 'admin_member', adminPhone: '9811100032', employeeId: 'YS002' });
+
+  // Typed in any case / with spaces → stored in capitals.
+  const referred = await apply({ phone: '9811144001', referenceId: ' ys001 ' });
+  assert.equal(referred.status, 201, JSON.stringify(referred.body));
+  const saved = await PartnerApplication.findById(referred.body.data.application.id).lean();
+  assert.deepEqual([saved.referenceId, saved.referenceSetBy], ['YS001', 'applicant']);
+
+  const unknown = await apply({ phone: '9811144002', referenceId: 'NOPE99' });
+  assert.equal(unknown.status, 400);
+  assert.match(unknown.body.details.fieldErrors.referenceId[0], /No Yulo team member has this Reference ID/);
+
+  const plain = await apply({ phone: '9811144003', referenceId: '' });
+  assert.equal(plain.status, 201, 'left empty is fine');
+  const plainId = plain.body.data.application.id;
+
+  // Admin list: the referrer's name; the filter; the employee list for the filter.
+  const list = (await admin$('GET', '?limit=50')).body.data;
+  const row = list.applications.find((r) => r._id === referred.body.data.application.id);
+  assert.deepEqual(row.referredBy, { name: 'Ravi Sales', employeeId: 'YS001' });
+  assert.deepEqual(list.employees, [{ employeeId: 'YS001', name: 'Ravi Sales' }, { employeeId: 'YS002', name: 'Sita Sales' }]);
+  assert.deepEqual((await admin$('GET', '?reference=YS001')).body.data.applications.map((r) => r._id), [referred.body.data.application.id]);
+  assert.equal((await admin$('GET', '?reference=none&limit=50')).body.data.applications.some((r) => r._id === plainId), true);
+  assert.equal((await admin$('GET', '?reference=any&limit=50')).body.data.applications.length, 1);
+  assert.equal((await admin$('GET', '?q=YS00')).body.data.applications.length, 1, 'search finds it by Reference ID');
+
+  // Super admin adds one to the empty application, changes it, clears it; unknown is refused.
+  assert.equal((await admin$('PATCH', `/${plainId}/reference`, { referenceId: 'XX1' })).status, 400);
+  const added = (await admin$('PATCH', `/${plainId}/reference`, { referenceId: 'ys002' })).body.data.application;
+  assert.deepEqual([added.referenceId, added.referenceSetBy, added.referredBy?.name], ['YS002', 'admin', 'Sita Sales']);
+  const cleared = (await admin$('PATCH', `/${plainId}/reference`, { referenceId: null })).body.data.application;
+  assert.deepEqual([cleared.referenceId, cleared.referredBy], [null, null]);
+
+  // A team account (even with the Seller Applications page) cannot set it.
+  const role = await AdminRole.create({ name: 'Seller desk', sections: ['seller_applications'] });
+  const member = await User.create({ name: 'Desk', role: 'admin_member', adminPhone: '9811100033', employeeId: 'YS003', adminRoleId: role._id });
+  const memberH = { authorization: `Bearer ${auth.generateTokens(member._id, 'admin_member').accessToken}` };
+  assert.equal((await srv.request('GET', '/api/admin/partner-applications', { headers: memberH })).status, 200);
+  assert.equal((await srv.request('PATCH', `/api/admin/partner-applications/${plainId}/reference`, { headers: memberH, body: { referenceId: 'YS003' } })).status, 403);
+
+  const csv = await (await fetch(`${srv.base}/api/admin/partner-applications/export.csv`, { headers: adminHeaders })).text();
+  assert.match(csv.split('\r\n')[0], /Reference ID,Referred By/);
+  assert.match(csv, /YS001,Ravi Sales/);
 });

@@ -23,6 +23,7 @@ import { recordStrayPayment } from './refund.service.js';
 import { getRazorpay } from './razorpayClient.js';
 import { logActivity } from './activityLog.service.js';
 import * as followUp from './applicationFollowUp.service.js';
+import { employeeDirectory, employeesByCode, findByEmployeeId } from './adminTeam.service.js';
 
 // "Choose your business" on the careers portal: a shop applying to become a Yulo coupon partner,
 // with a ₹100 form fee — the same flow as a job application (services/jobApplication.service.js):
@@ -86,6 +87,7 @@ export const adminListView = (a) => ({
   paid: a.payment?.status === 'paid',
   submittedAt: a.submittedAt ?? null,
   createdAt: a.createdAt,
+  referenceId: a.referenceId ?? null,
   ...followUp.followUpView(a),
 });
 
@@ -95,6 +97,7 @@ export const adminDetailView = (a) => ({
   address: a.address,
   alternatePhone: a.alternatePhone ?? null,
   questions: a.questions ?? null,
+  referenceSetBy: a.referenceSetBy ?? null,
   statusChangedAt: a.statusChangedAt ?? null,
   notes: (a.notes ?? [])
     .map((n) => ({ _id: String(n._id), text: n.text, status: n.status ?? null, by: n.by ? String(n.by) : null, at: n.at }))
@@ -111,6 +114,23 @@ export const adminDetailView = (a) => ({
 // ── Create ────────────────────────────────────────────────────────────────────
 
 /** `fields` is the controller's validated body. Returns { application, accessToken, razorpayOrder, paymentSimulated }. */
+// A Reference ID must be the employee ID of a team account (Team & roles).
+const UNKNOWN_REFERENCE = 'No Yulo team member has this Reference ID. Check it, or leave it empty.';
+const checkedReference = async (referenceId) => {
+  const code = String(referenceId ?? '').trim().toUpperCase();
+  if (!code) return null;
+  if (!(await findByEmployeeId(code))) {
+    throw new ApiError(400, 'VALIDATION_ERROR', UNKNOWN_REFERENCE, { fieldErrors: { referenceId: [UNKNOWN_REFERENCE] } });
+  }
+  return code;
+};
+
+/** Adds referredBy ({ employeeId, name } or null) to viewed rows, from their referenceId. */
+const withReferrers = async (views) => {
+  const people = await employeesByCode(views.map((v) => v.referenceId));
+  return views.map((v) => ({ ...v, referredBy: v.referenceId ? people.get(v.referenceId) ?? null : null }));
+};
+
 export const createApplication = async (fields) => {
   if (fields.category === 'other' && !fields.otherCategory) {
     throw new ApiError(400, 'VALIDATION_ERROR', 'Tell us what kind of store it is', {
@@ -124,9 +144,12 @@ export const createApplication = async (fields) => {
     throw new ApiError(409, 'ALREADY_APPLIED', 'This mobile number has already applied — our team will call you');
   }
 
+  const referenceId = await checkedReference(fields.referenceId);
   const accessToken = crypto.randomBytes(32).toString('hex');
   const application = await PartnerApplication.create({
     ...fields,
+    referenceId,
+    referenceSetBy: referenceId ? 'applicant' : null,
     otherCategory: fields.category === 'other' ? fields.otherCategory : null,
     gstNumber: fields.hasGst ? fields.gstNumber ?? null : null,
     status: 'pending_payment',
@@ -301,8 +324,12 @@ export const simulatePayment = async (id, token) => {
 
 const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-const listFilter = ({ q, category, status, city, called, interest } = {}) => {
+const listFilter = ({ q, category, status, city, called, interest, reference } = {}) => {
   const filter = followUp.followUpFilter({ called, interest });
+  // Referred by: 'any' (has a Reference ID), 'none' (no Reference ID) or one employee ID.
+  if (reference === 'any') filter.referenceId = { $type: 'string' };
+  else if (reference === 'none') filter.referenceId = null;
+  else if (reference) filter.referenceId = String(reference).trim().toUpperCase();
   if (status) filter.status = status;
   if (category) filter.category = category;
   if (city) filter.city = new RegExp(`^${escapeRegex(city.trim())}`, 'i');
@@ -313,6 +340,7 @@ const listFilter = ({ q, category, status, city, called, interest } = {}) => {
       { businessName: new RegExp(escapeRegex(text), 'i') },
       { ownerName: new RegExp(escapeRegex(text), 'i') },
       { applicationNumber: new RegExp(`^${escapeRegex(text)}`, 'i') },
+      { referenceId: new RegExp(`^${escapeRegex(text)}`, 'i') },
     ];
     if (digits.length >= 3) or.push({ phone: new RegExp(escapeRegex(digits)) }, { alternatePhone: new RegExp(escapeRegex(digits)) });
     filter.$or = or;
@@ -325,7 +353,8 @@ const fullFilter = async (filters) => ({ ...listFilter(filters), ...(await follo
 // The detail with the other applications that use the same owner mobile number.
 const detailOut = async (a) => {
   const samePhone = await followUp.samePhoneOthers(PartnerApplication, a, (o) => ({ name: o.businessName, label: o.ownerName }));
-  return { ...adminDetailView(a), samePhoneCount: samePhone.length, samePhone };
+  const [view] = await withReferrers([adminDetailView(a)]);
+  return { ...view, samePhoneCount: samePhone.length, samePhone };
 };
 
 /** GET /api/admin/partner-applications — newest first, with counts per status. */
@@ -340,7 +369,8 @@ export const adminList = async ({ page = 1, limit = 20, ...filters }) => {
   ]);
   const byStatus = Object.fromEntries(PARTNER_APPLICATION_STATUSES.map((s) => [s, 0]));
   for (const c of counts) byStatus[c._id] = c.n;
-  return { applications: await followUp.withSamePhoneCounts(PartnerApplication, rows, adminListView), total, page: p, pages: Math.ceil(total / l), counts: byStatus, categories: PARTNER_CATEGORIES };
+  const applications = await withReferrers(await followUp.withSamePhoneCounts(PartnerApplication, rows, adminListView));
+  return { applications, employees: await employeeDirectory(), total, page: p, pages: Math.ceil(total / l), counts: byStatus, categories: PARTNER_CATEGORIES };
 };
 
 const loadForAdmin = async (id) => {
@@ -377,14 +407,28 @@ export const addNote = async (id, adminId, text) => {
   return detailOut(updated);
 };
 
+/** PATCH …/:id/reference { referenceId } — super admin adds, changes or (null / "") clears it. */
+export const setReference = async (id, adminId, referenceId) => {
+  const a = await loadForAdmin(id);
+  const code = await checkedReference(referenceId);
+  const updated = await PartnerApplication.findByIdAndUpdate(
+    id,
+    { $set: { referenceId: code, referenceSetBy: code ? 'admin' : null } },
+    { new: true }
+  ).lean();
+  await logActivity({ adminId, action: 'PARTNER_APPLICATION_REFERENCE', targetType: 'partner_application', targetId: id, metadata: { from: a.referenceId ?? null, to: code } });
+  return detailOut(updated);
+};
+
 /** GET …/export.csv — the filtered list. */
 export const exportCsv = async (filters) => {
   const rows = await PartnerApplication.find(await fullFilter(filters)).sort({ submittedAt: -1, createdAt: -1 }).limit(5000).lean();
   const counted = new Map((await followUp.withSamePhoneCounts(PartnerApplication, rows, (a) => ({ id: String(a._id) }))).map((r) => [r.id, r.samePhoneCount]));
+  const people = await employeesByCode(rows.map((a) => a.referenceId));
   const header = [
     'Application No', 'Submitted', 'Business Name', 'Category', 'Address', 'City', 'State', 'GST', 'GST Number', 'Employees',
     'Owner Name', 'Owner Mobile', 'Alternate Mobile', 'Questions', 'Status', 'Fee Paid', 'Called', 'Interest',
-    'Number Already Exists',
+    'Number Already Exists', 'Reference ID', 'Referred By',
   ];
   const lines = rows.map((a) =>
     [
@@ -393,6 +437,7 @@ export const exportCsv = async (filters) => {
       a.status, a.payment?.status === 'paid' ? 'Yes' : 'No',
       a.followUp?.calledAt ? 'Yes' : 'No', INTEREST_LABEL[a.followUp?.interest] ?? '',
       counted.get(String(a._id)) ? `Yes (${counted.get(String(a._id)) + 1} applications)` : 'No',
+      a.referenceId ?? '', a.referenceId ? people.get(a.referenceId)?.name ?? '(no such employee now)' : '',
     ].map(csvCell).join(',')
   );
   return [header.map(csvCell).join(','), ...lines].join('\r\n');

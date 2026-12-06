@@ -24,6 +24,8 @@ const filtersSchema = z.object({
   interest: z.preprocess(blank, z.enum(['interested', 'not_interested', 'none']).optional()),
   // Same mobile number used by other applications: 'yes' | 'no'.
   duplicate: z.preprocess(blank, z.enum(['yes', 'no']).optional()),
+  // Referred by: 'any' | 'none' | an employee ID.
+  reference: z.preprocess(blank, z.string().trim().max(20).optional()),
 });
 
 const listSchema = filtersSchema.extend({
@@ -83,4 +85,12 @@ export const setInterest = asyncHandler(async (req, res) => {
 /** DELETE …/:id — only an entry whose form fee is unpaid. */
 export const remove = asyncHandler(async (req, res) => {
   sendSuccess(res, 200, 'Application deleted', await partners.deleteApplication(req.params.id, req.user._id));
+});
+
+/** PATCH …/:id/reference { referenceId } — super admin only (routes). Empty / null clears it. */
+export const setReference = asyncHandler(async (req, res) => {
+  const { referenceId } = parseOr400(z.object({ referenceId: z.string().trim().max(20).nullable() }).strict(), req.body);
+  sendSuccess(res, 200, referenceId ? 'Reference ID saved' : 'Reference ID removed', {
+    application: await partners.setReference(req.params.id, req.user._id, referenceId),
+  });
 });

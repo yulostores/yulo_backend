@@ -29,6 +29,12 @@ const phone = z.string().transform((v, ctx) => {
 const pin = z.string().regex(/^\d{6}$/, 'The PIN must be exactly 6 digits');
 const name = z.string().trim().min(2, 'Enter a name').max(80);
 const sections = z.array(z.enum(ADMIN_SECTION_KEYS)).max(ADMIN_SECTION_KEYS.length);
+// Letters, numbers and dashes, stored in capitals — what a referred business types in.
+export const employeeId = z
+  .string({ message: 'Enter the employee ID, e.g. YS001' })
+  .trim()
+  .toUpperCase()
+  .regex(/^[A-Z0-9-]{2,20}$/, 'Use 2 to 20 letters, numbers or dashes, e.g. YS001');
 
 /** POST /api/admin/auth/pin-login { phone, pin } */
 export const pinLogin = asyncHandler(async (req, res) => {
@@ -69,12 +75,12 @@ export const listMembers = asyncHandler(async (_req, res) => {
   sendSuccess(res, 200, 'Accounts', { members: await team.listMembers() });
 });
 export const createMember = asyncHandler(async (req, res) => {
-  const body = parseOr400(z.object({ name, phone, pin, roleId: z.string().min(1, 'Choose a role') }).strict(), req.body);
+  const body = parseOr400(z.object({ name, phone, pin, employeeId, roleId: z.string().min(1, 'Choose a role') }).strict(), req.body);
   sendSuccess(res, 201, 'Account created', { member: await team.createMember(req.user._id, body) });
 });
 export const updateMember = asyncHandler(async (req, res) => {
   const body = parseOr400(
-    z.object({ name: name.optional(), roleId: z.string().min(1).optional(), isActive: z.boolean().optional(), pin: pin.optional() }).strict(),
+    z.object({ name: name.optional(), employeeId: employeeId.optional(), roleId: z.string().min(1).optional(), isActive: z.boolean().optional(), pin: pin.optional() }).strict(),
     req.body
   );
   sendSuccess(res, 200, 'Account updated', { member: await team.updateMember(req.user._id, req.params.id, body) });

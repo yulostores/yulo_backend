@@ -449,7 +449,7 @@ test('totals with the Cancelled filter are zero (cancelled invoices never count)
 test('team accounts with the Invoices section can bill but cannot change the invoice settings', async () => {
   const role = await srv.request('POST', '/api/admin/team/roles', { body: { name: 'Accounts', sections: ['invoices'] }, headers: adminHeaders });
   assert.equal(role.status, 201, JSON.stringify(role.body));
-  const member = await srv.request('POST', '/api/admin/team/members', { body: { name: 'Neha', phone: '9811100009', pin: '482913', roleId: role.body.data.role._id }, headers: adminHeaders });
+  const member = await srv.request('POST', '/api/admin/team/members', { body: { name: 'Neha', phone: '9811100009', pin: '482913', employeeId: 'EMP0009', roleId: role.body.data.role._id }, headers: adminHeaders });
   assert.equal(member.status, 201, JSON.stringify(member.body));
   const login = await srv.request('POST', '/api/admin/auth/pin-login', { body: { phone: '9811100009', pin: '482913' } });
   const H = { authorization: `Bearer ${login.body.data.accessToken}` };

@@ -180,6 +180,9 @@ const userSchema = new mongoose.Schema(
     // number, and `phone` is unique across all users.
     adminPhone: { type: String, unique: true, sparse: true, trim: true },
     adminRoleId: { type: mongoose.Schema.Types.ObjectId, ref: 'AdminRole' },
+    // The team member's employee ID (e.g. YS001), set by the super admin. Unique; stored in capitals.
+    // A business applying to be a seller can name it as its Reference ID (who referred them).
+    employeeId: { type: String, trim: true, uppercase: true, unique: true, sparse: true },
     pinHash: { type: String, select: false },
     // Wrong PINs: 5 in a row lock the account for 15 minutes.
     pinFailedAttempts: { type: Number },

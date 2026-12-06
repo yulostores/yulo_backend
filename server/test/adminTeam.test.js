@@ -48,8 +48,8 @@ const makeRole = async (name, sections) => {
   assert.equal(res.status, 201, JSON.stringify(res.body));
   return res.body.data.role;
 };
-const makeMember = async (roleId, { phone = '9811100001', pin = '482913', name = 'Neha' } = {}) => {
-  const res = await asSuper('POST', '/team/members', { name, phone, pin, roleId });
+const makeMember = async (roleId, { phone = '9811100001', pin = '482913', name = 'Neha', employeeId = `EMP${String(phone).slice(-4)}` } = {}) => {
+  const res = await asSuper('POST', '/team/members', { name, phone, pin, roleId, employeeId });
   assert.equal(res.status, 201, JSON.stringify(res.body));
   return res.body.data.member;
 };
@@ -137,7 +137,7 @@ test('PIN rules: exactly 6 digits, one account per phone, 5 wrong PINs lock it f
     assert.equal((await asSuper('POST', '/team/members', { name: 'Xavier', phone: '9811100002', pin, roleId: role._id })).status, 400, pin);
   }
   await makeMember(role._id);
-  assert.equal((await asSuper('POST', '/team/members', { name: 'Yash', phone: '+91 98111 00001', pin: '111111', roleId: role._id })).status, 409, 'same phone');
+  assert.equal((await asSuper('POST', '/team/members', { name: 'Yash', phone: '+91 98111 00001', pin: '111111', employeeId: 'EMP9999', roleId: role._id })).status, 409, 'same phone');
   // A customer with the same number is a different account.
   await User.create({ name: 'Neha (customer)', phone: '9811100001', role: 'customer' });
 
@@ -235,4 +235,24 @@ test('team accounts cannot download data (exports, reports, PDFs), even with eve
   for (const path of ['/job-applications/export.csv', '/partner-applications/export.csv', '/transactions/export.xlsx', '/invoices/tax-report.xlsx']) {
     assert.equal((await call(superH, path)).status, 200, path);
   }
+});
+
+test('employee ID: required for a new account, stored in capitals, unique, editable; the account list shows it', async () => {
+  const role = await makeRole('Sales', ['seller_applications']);
+  const noId = await asSuper('POST', '/team/members', { name: 'Ravi', phone: '9811100011', pin: '482913', roleId: role._id });
+  assert.equal(noId.status, 400);
+  assert.ok(noId.body.details.fieldErrors.employeeId);
+  assert.equal((await asSuper('POST', '/team/members', { name: 'Ravi', phone: '9811100011', pin: '482913', roleId: role._id, employeeId: 'bad id!' })).status, 400);
+
+  const ravi = (await asSuper('POST', '/team/members', { name: 'Ravi', phone: '9811100011', pin: '482913', roleId: role._id, employeeId: ' ys001 ' })).body.data.member;
+  assert.equal(ravi.employeeId, 'YS001');
+  const dup = await asSuper('POST', '/team/members', { name: 'Sita', phone: '9811100012', pin: '482913', roleId: role._id, employeeId: 'YS001' });
+  assert.equal(dup.status, 409);
+  assert.match(dup.body.details.fieldErrors.employeeId[0], /already has this employee ID/);
+
+  const sita = (await asSuper('POST', '/team/members', { name: 'Sita', phone: '9811100012', pin: '482913', roleId: role._id, employeeId: 'YS002' })).body.data.member;
+  assert.equal((await asSuper('PATCH', `/team/members/${sita._id}`, { employeeId: 'ys001' })).status, 409, 'taken by Ravi');
+  assert.equal((await asSuper('PATCH', `/team/members/${sita._id}`, { employeeId: 'ys003' })).body.data.member.employeeId, 'YS003');
+  const list = (await asSuper('GET', '/team/members')).body.data.members.map((m) => m.employeeId).sort();
+  assert.deepEqual(list, ['YS001', 'YS003']);
 });

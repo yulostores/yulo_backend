@@ -25,6 +25,7 @@ const roleView = (r, memberCount = 0) => ({
 const memberView = (u, role) => ({
   _id: String(u._id),
   name: u.name,
+  employeeId: u.employeeId ?? null,
   phone: u.adminPhone,
   role: role ? { _id: String(role._id), name: role.name } : null,
   isActive: u.isActive !== false,
@@ -103,32 +104,73 @@ export const listMembers = async () => {
   return members.map((u) => memberView(u, byId.get(String(u.adminRoleId))));
 };
 
-export const createMember = async (adminId, { name, phone, pin, roleId }) => {
+const EMPLOYEE_ID_TAKEN = 'Another team account already has this employee ID';
+const assertEmployeeIdFree = async (employeeId, exceptId = null) => {
+  if (await User.exists({ employeeId, ...(exceptId ? { _id: { $ne: exceptId } } : {}) })) {
+    throw new ApiError(409, 'DUPLICATE', EMPLOYEE_ID_TAKEN, { fieldErrors: { employeeId: [EMPLOYEE_ID_TAKEN] } });
+  }
+};
+const duplicateEmployeeId = (err) => {
+  if (err?.code === 11000 && err?.keyPattern?.employeeId) {
+    throw new ApiError(409, 'DUPLICATE', EMPLOYEE_ID_TAKEN, { fieldErrors: { employeeId: [EMPLOYEE_ID_TAKEN] } });
+  }
+  throw err;
+};
+
+/** The team account with this employee ID (any status), or null — a seller application's Reference ID. */
+export const findByEmployeeId = async (employeeId) => {
+  const code = String(employeeId ?? '').trim().toUpperCase();
+  if (!code) return null;
+  return User.findOne({ role: 'admin_member', employeeId: code }).select('name employeeId isActive').lean();
+};
+
+/** employeeId → { name, employeeId } for the given codes (missing ones are left out). */
+export const employeesByCode = async (codes) => {
+  const list = [...new Set(codes.filter(Boolean))];
+  if (!list.length) return new Map();
+  const rows = await User.find({ role: 'admin_member', employeeId: { $in: list } }).select('name employeeId').lean();
+  return new Map(rows.map((u) => [u.employeeId, { name: u.name, employeeId: u.employeeId }]));
+};
+
+/** Every team account that has an employee ID — the "Referred by" filter's choices. */
+export const employeeDirectory = async () =>
+  (await User.find({ role: 'admin_member', employeeId: { $type: 'string' } }).select('name employeeId').sort({ employeeId: 1 }).lean()).map((u) => ({
+    employeeId: u.employeeId,
+    name: u.name,
+  }));
+
+export const createMember = async (adminId, { name, phone, pin, roleId, employeeId }) => {
   const role = await roleOr400(roleId);
   if (await User.exists({ adminPhone: phone })) {
     throw new ApiError(409, 'DUPLICATE', 'A team account with this phone number already exists', { fieldErrors: { phone: ['Already in use'] } });
   }
+  await assertEmployeeIdFree(employeeId);
   const member = await User.create({
     name,
+    employeeId,
     adminPhone: phone,
     role: 'admin_member',
     adminRoleId: role._id,
     pinHash: await authService.hashPassword(pin),
     createdBy: adminId,
     phoneVerifiedAt: null,
-  });
-  await logActivity({ adminId, action: 'ADMIN_MEMBER_CREATED', targetType: 'admin_member', targetId: member._id, metadata: { name, phone, role: role.name } });
+  }).catch(duplicateEmployeeId);
+  await logActivity({ adminId, action: 'ADMIN_MEMBER_CREATED', targetType: 'admin_member', targetId: member._id, metadata: { name, phone, employeeId, role: role.name } });
   return memberView(member.toObject(), role);
 };
 
 /** Name, role, active, or a new PIN. Deactivating signs the account out at once. */
-export const updateMember = async (adminId, id, { name, roleId, isActive, pin }) => {
+export const updateMember = async (adminId, id, { name, roleId, isActive, pin, employeeId }) => {
   idOr404(id, 'Account');
   const member = await User.findOne({ _id: id, role: 'admin_member' }).lean();
   if (!member) throw new ApiError(404, 'NOT_FOUND', 'Account not found');
   const set = {};
   const unset = {};
   if (name !== undefined) set.name = name;
+  if (employeeId !== undefined) {
+    await assertEmployeeIdFree(employeeId, id);
+    set.employeeId = employeeId;
+  }
   if (roleId !== undefined) set.adminRoleId = (await roleOr400(roleId))._id;
   if (isActive !== undefined) set.isActive = isActive;
   if (pin !== undefined) {
@@ -136,7 +178,9 @@ export const updateMember = async (adminId, id, { name, roleId, isActive, pin })
     unset.pinFailedAttempts = 1;
     unset.pinLockedUntil = 1;
   }
-  const updated = await User.findByIdAndUpdate(id, { $set: set, ...(Object.keys(unset).length ? { $unset: unset } : {}) }, { new: true }).lean();
+  const updated = await User.findByIdAndUpdate(id, { $set: set, ...(Object.keys(unset).length ? { $unset: unset } : {}) }, { new: true })
+    .lean()
+    .catch(duplicateEmployeeId);
   const { pinHash: _p, ...logged } = set;
   await logActivity({
     adminId,

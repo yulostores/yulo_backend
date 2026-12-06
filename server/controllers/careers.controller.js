@@ -158,6 +158,8 @@ const partnerSchema = z
     phone: phone("owner's contact number"),
     alternatePhone: optional(phone('alternate contact number')),
     questions: optional(z.string().trim().max(1000)),
+    // Employee ID of the Yulo team member who referred the business (optional; checked in the service).
+    referenceId: optional(z.string().trim().toUpperCase().max(20, 'A Reference ID is at most 20 characters')),
   })
   .strict()
   .superRefine((v, ctx) => {
