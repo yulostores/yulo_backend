@@ -3,6 +3,8 @@ import { z } from 'zod';
 import DeliveryPartner from '../../models/DeliveryPartner.js';
 import Order from '../../models/Order.js';
 import FleetChangeRequest from '../../models/FleetChangeRequest.js';
+import { listInbox, notifyPartner, sendAdminMessage } from '../../services/partnerInbox.service.js';
+import { leaderboard as crewLeaderboard } from '../../services/crew.service.js';
 import * as uploadService from '../../services/upload.service.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { checkPartnerFields } from '../../utils/partnerFieldRules.js';
@@ -344,6 +346,18 @@ export const verify = asyncHandler(async (req, res) => {
     metadata: decision === 'approve' ? {} : { notes },
   });
 
+  // Tell the rider in the app (inbox + push).
+  const VERIFY_MESSAGES = {
+    approve: { title: 'You’re approved!', body: 'Your documents are verified. Finish the short training and go on duty.' },
+    reject: { title: 'Application not approved', body: notes ?? '' },
+    request_resubmission: { title: 'Please re-upload a document', body: notes ?? '' },
+  };
+  await notifyPartner(partner._id, {
+    category: 'account',
+    type: `verification_${verificationStatus}`,
+    ...VERIFY_MESSAGES[decision],
+  });
+
   sendSuccess(res, 200, 'Delivery partner verification updated', { partner });
 });
 
@@ -439,5 +453,57 @@ export const resolveFleetChangeRequest = asyncHandler(async (req, res) => {
     metadata: { requestId: request._id.toString(), requestedFleetType: request.requestedFleetType },
   });
 
+  await notifyPartner(request.partnerId, {
+    category: 'account',
+    type: decision === 'approve' ? 'fleet_change_approved' : 'fleet_change_rejected',
+    title:
+      decision === 'approve'
+        ? `You’re now on the ${request.requestedFleetType === 'veg' ? 'Veg-only' : 'Standard'} fleet`
+        : 'Fleet change request declined',
+    body: notes ?? '',
+    data: { requestId: request._id },
+  });
+
   sendSuccess(res, 200, 'Fleet change request resolved', { request });
+});
+
+// ── Rider inbox (models/PartnerNotification.js) ─────────────────────────────────────────────
+const adminMessageSchema = z.object({
+  // Empty or missing = every approved rider.
+  partnerIds: z.array(z.string().refine(mongoose.isValidObjectId, 'Invalid partner id')).max(1000).optional(),
+  title: z.string().trim().min(1).max(120),
+  body: z.string().trim().max(1000).optional(),
+});
+
+// POST /api/admin/delivery-partners/notifications — a message from Yulo to some or all riders:
+// lands in their in-app inbox and is pushed to their phones.
+export const sendRiderMessage = asyncHandler(async (req, res) => {
+  const result = adminMessageSchema.safeParse(req.body);
+  if (!result.success) throw new ApiError(400, 'VALIDATION_ERROR', 'Invalid message', result.error.flatten());
+  const { partnerIds = [], title, body = '' } = result.data;
+  const data = await sendAdminMessage({ partnerIds, title, body, adminId: req.user._id });
+  await logActivity({
+    adminId: req.user._id,
+    action: 'RIDER_MESSAGE_SENT',
+    targetType: 'delivery_partner',
+    metadata: { title, recipients: partnerIds.length ? partnerIds : 'all_approved', sent: data.sent },
+  });
+  sendSuccess(res, 200, 'Message sent', data);
+});
+
+// GET /api/admin/delivery-partners/:id/notifications — what this rider has been told, and whether
+// they have read it (support: "did the rider see the cancellation?").
+export const getRiderInbox = asyncHandler(async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.id)) throw new ApiError(400, 'VALIDATION_ERROR', 'Invalid partner id');
+  const data = await listInbox(req.params.id, { limit: req.query.limit ?? 50, before: req.query.before ?? null });
+  sendSuccess(res, 200, 'Rider notifications', data);
+});
+
+// GET /api/admin/delivery-partners/crew/leaderboard?period=today|week&size=50 — the Top 10 board
+// as Yulo sees it: every rider (including those who hide their stats from other riders), with
+// full names and phones, for paying out any prizes.
+export const getCrewLeaderboard = asyncHandler(async (req, res) => {
+  const size = Math.min(Math.max(Number(req.query.size) || 50, 1), 500);
+  const data = await crewLeaderboard(null, req.query.period ?? 'week', { forAdmin: true, size });
+  sendSuccess(res, 200, 'Rider leaderboard', data);
 });

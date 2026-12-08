@@ -7,6 +7,7 @@ import { getActiveSettings } from './financeSettings.service.js';
 import { toRupees } from '../utils/money.js';
 import { dayBounds, monthBounds, weekBounds } from '../utils/week.js';
 import logger from '../utils/logger.js';
+import { notifyPartner } from './partnerInbox.service.js';
 
 // Rider payouts. What a rider is owed for a period is the sum of the earnings frozen on each
 // order they delivered (Order.deliveryAssignment.earningsBreakdown — base pay, distance pay and
@@ -28,6 +29,22 @@ import logger from '../utils/logger.js';
 
 const PAYABLE_PERIOD = 'weekly';
 const FROZEN = ['paid', 'processing'];
+
+// "₹1,240 paid for 1–7 Dec" in the rider's inbox. Best-effort: never fails the payment.
+const notifyPayoutPaid = async (payoutId) => {
+  const p = await Payout.findById(payoutId).select('partnerId netPayable periodStart periodEnd paymentReference').lean();
+  if (!p) return;
+  const fmt = (d) => new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' });
+  const amount = `₹${Number(p.netPayable ?? 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+  await notifyPartner(p.partnerId, {
+    category: 'payments',
+    type: 'payout_paid',
+    title: `${amount} paid to your bank`,
+    body: `Weekly payout for ${fmt(p.periodStart)} – ${fmt(p.periodEnd)}${p.paymentReference ? ` · Ref ${p.paymentReference}` : ''}`,
+    data: { payoutId: p._id },
+  });
+};
+
 
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 
@@ -284,6 +301,7 @@ export const markPayoutsPaid = async (payoutIds) => {
       { $set: { status: 'paid', paidAt: now } }
     );
     modifiedCount += res.modifiedCount;
+    if (res.modifiedCount) await notifyPayoutPaid(p._id);
   }
   const found = new Set(payouts.map((p) => String(p._id)));
   for (const id of payoutIds) {
@@ -330,6 +348,7 @@ export const markPayoutPaid = async (payoutId, { reference, paidAt, adminId } = 
     { new: true }
   ).lean();
   if (!updated) throw new ApiError(409, 'CONCURRENT_UPDATE', 'The payout changed — please refresh');
+  await notifyPayoutPaid(updated._id);
   return updated;
 };
 

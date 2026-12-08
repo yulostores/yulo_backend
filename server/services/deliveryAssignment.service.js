@@ -11,6 +11,7 @@ import { PARTNER_PICKUP_SEARCH_RADIUS_KM } from '../config/delivery.config.js';
 import { getIO } from '../socket.js';
 import { notifyService } from './notify.service.js';
 import { pushToPartner, PUSH_CHANNELS } from './push.service.js';
+import { notifyPartner } from './partnerInbox.service.js';
 import logger from '../utils/logger.js';
 import { computeDropKm, computePickupKm, estimateEtaMinutes, isLocationFresh, LOCATION_FRESHNESS_SECONDS } from './geo.service.js';
 import { formatAddress as formatPostalAddress } from './geocode.service.js';
@@ -506,10 +507,13 @@ export const releaseAssignmentForCancelledOrder = async (orderId) => {
       } catch (err) {
         logger.error({ err, orderId: order._id, partnerId }, 'Failed to emit order_cancelled');
       }
-      void pushToPartner(partnerId, {
+      // Inbox + push (services/partnerInbox.service.js); never throws.
+      void notifyPartner(partnerId, {
+        category: 'orders',
+        type: 'order_cancelled',
         title: 'Order cancelled',
         body: 'This order was cancelled — no need to pick it up or deliver it.',
-        data: { type: 'order_cancelled', orderId: String(order._id) },
+        data: { orderId: order._id },
       });
       // Mirrors deliverOrder: free a rider this order was holding at their concurrency limit.
       if ((await countActiveAssignments(partnerId)) < maxConcurrentOrdersPerPartner) {

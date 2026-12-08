@@ -19,6 +19,7 @@ import {
   countCompletedDelivery,
   ASSIGNABLE_STATUSES,
 } from '../../services/deliveryAssignment.service.js';
+import { getOrderHistoryDetail, listOrderHistory } from '../../services/partnerOrderHistory.service.js';
 import { computeDropKm, computePickupKm, isLocationFresh } from '../../services/geo.service.js';
 
 const assertOfferBelongsToPartner = (order, partnerId) => {
@@ -567,4 +568,18 @@ export const getOrderSummary = asyncHandler(async (req, res) => {
       return summaryPayout(e);
     })(),
   });
+});
+
+// GET /api/partner/orders/history?limit=20&before=<placedAt>&outcome=delivered|cancelled — the
+// rider's past orders, newest first (services/partnerOrderHistory.service.js).
+export const getOrderHistory = asyncHandler(async (req, res) => {
+  const { limit, before, outcome } = req.query;
+  const data = await listOrderHistory(req.partner._id, { limit, before, outcome });
+  sendSuccess(res, 200, 'Order history', data);
+});
+
+// GET /api/partner/orders/history/:orderId — one past order with items and timeline.
+export const getOrderHistoryItem = asyncHandler(async (req, res) => {
+  const order = await getOrderHistoryDetail(req.partner._id, req.params.orderId);
+  sendSuccess(res, 200, 'Past order', { order });
 });
