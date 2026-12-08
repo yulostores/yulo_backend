@@ -119,6 +119,10 @@ const deliveryPartnerSchema = new mongoose.Schema(
     // the background or whose screen is locked — Android closes the socket then. Null until the
     // app registers one, and cleared on sign-out or when Expo reports the device unregistered.
     pushToken: { type: String, default: null },
+    // Crew (services/crew.service.js): the code a friend types to add this rider, created the
+    // first time they open Crew; and whether friends and the Top 10 board may see their counts.
+    crewCode: { type: String, default: null },
+    crewShareStats: { type: Boolean, default: true },
     rating: { type: Number, default: 0, min: 0, max: 5 },
     totalDeliveries: { type: Number, default: 0 },
     joinedOn: { type: Date, default: Date.now },
@@ -144,6 +148,7 @@ deliveryPartnerSchema.index({ status: 1 });
 // Registering a phone takes its token off any other rider (controllers/partner/profile.controller.js).
 deliveryPartnerSchema.index({ pushToken: 1 }, { partialFilterExpression: { pushToken: { $type: 'string' } } });
 deliveryPartnerSchema.index({ verificationStatus: 1 });
+deliveryPartnerSchema.index({ crewCode: 1 }, { unique: true, partialFilterExpression: { crewCode: { $type: 'string' } } });
 deliveryPartnerSchema.index({ currentLocation: '2dsphere' });
 
 export default mongoose.model('DeliveryPartner', deliveryPartnerSchema);

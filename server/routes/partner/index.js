@@ -13,6 +13,7 @@ import partnerSupportRoutes from './support.routes.js';
 import { authenticatePartner } from '../../middleware/authenticatePartner.js';
 import { getPartnerConfig } from '../../controllers/partner/config.controller.js';
 import partnerLocationRoutes from './location.routes.js';
+import partnerCrewRoutes from './crew.routes.js';
 
 const partnerRouter = Router();
 
@@ -30,6 +31,8 @@ partnerRouter.use('/notifications', partnerNotificationsRoutes);
 partnerRouter.use('/fleet-change-requests', partnerFleetChangeRequestRoutes);
 partnerRouter.use('/support', partnerSupportRoutes);
 partnerRouter.use('/location', partnerLocationRoutes);
+// Friends and the Top 10 board (services/crew.service.js).
+partnerRouter.use('/crew', partnerCrewRoutes);
 // Runtime switches for the rider app (e.g. whether cash on delivery is on).
 partnerRouter.get('/config', authenticatePartner, getPartnerConfig);
 
