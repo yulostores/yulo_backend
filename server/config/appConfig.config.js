@@ -192,9 +192,9 @@ export const ABOUT = {
   tagline: 'Stores and restaurants near you, delivered.',
   websiteUrl: 'https://yulostores.in',
   helpCentreUrl: 'https://yulostores.in/help',
-  supportEmail: 'support@yulostores.in',
+  supportEmail: 'admin@yulostores.in',
   // Dialable as-is once the app strips spaces; shown grouped.
-  supportPhone: '+91 1800 200 1234',
+  supportPhone: '+91 88931 11214',
   addressLines: [
     'Yulo Stores Technologies Pvt. Ltd.',
     '4th Floor, Prestige Sigma',
@@ -247,11 +247,11 @@ export const LEGAL_DOCUMENTS = [
       },
       {
         heading: 'Your choices',
-        body: 'You can view and edit your profile, addresses and preferences in the app at any time. To export or delete your account data, contact support@yulostores.in and we will act on the request within 30 days.',
+        body: 'You can view and edit your profile, addresses and preferences in the app at any time. To export or delete your account data, contact admin@yulostores.in and we will act on the request within 30 days.',
       },
       {
         heading: 'Contact',
-        body: 'For any privacy question or request, write to support@yulostores.in.',
+        body: 'For any privacy question or request, write to admin@yulostores.in.',
       },
     ],
   },
@@ -291,7 +291,7 @@ export const LEGAL_DOCUMENTS = [
       },
       {
         heading: 'Changes and contact',
-        body: 'We may update these terms; the "Last updated" date above changes when we do, and continued use after a change means you accept it. Questions go to support@yulostores.in.',
+        body: 'We may update these terms; the "Last updated" date above changes when we do, and continued use after a change means you accept it. Questions go to admin@yulostores.in.',
       },
     ],
   },
