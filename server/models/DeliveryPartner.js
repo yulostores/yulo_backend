@@ -18,6 +18,15 @@ const deliveryPartnerDocumentSchema = new mongoose.Schema(
     // on every new/replaced upload (Step 3's onboarding.controller.js relies on this default so a
     // resubmitted document automatically needs fresh review rather than inheriting the old verdict).
     status: { type: String, enum: ['pending', 'verified', 'rejected'], default: 'pending' },
+    // Why it was rejected (admin's reason, or 'Expired' from the insurance expiry job) — shown to
+    // the rider. Cleared when the document is verified or replaced.
+    rejectionReason: { type: String, default: null },
+    // A rejected required document of an approved rider: the end of the 3 working days they have
+    // to upload a new one before going offline (services/partnerDocuments.service.js).
+    reuploadBy: { type: Date, default: null },
+    reviewedAt: { type: Date, default: null },
+    // Null when the system rejected it (insurance expiry).
+    reviewedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
     uploadedAt: { type: Date, default: Date.now },
   },
   { _id: false }
@@ -85,6 +94,28 @@ const deliveryPartnerSchema = new mongoose.Schema(
     verificationNotes: { type: String },
     verifiedAt: { type: Date },
     verifiedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+    // When the rider last uploaded a document — orders the admin's "Documents to check" list.
+    documentsChangedAt: { type: Date, default: null },
+    // Set when the rider was taken offline for missing a re-upload deadline; uploading the
+    // document(s) gives them their approval back (they keep working while it is checked).
+    pausedForDocuments: { type: Boolean, default: false },
+    // ₹1,000 food safety fee (services/riderFee.service.js): paid in the app through Razorpay, or
+    // in cash/UPI recorded by an admin. Unpaid riders can't go online.
+    securityFee: {
+      status: { type: String, enum: ['unpaid', 'paid'], default: 'unpaid' },
+      amountPaise: { type: Number, default: null },
+      paidAt: { type: Date, default: null },
+      method: { type: String, enum: ['online', 'cash', 'upi', 'bank_transfer', null], default: null },
+      // Online: the Razorpay order that took it, and every order opened for it (a rider may
+      // start checkout more than once).
+      razorpayOrderId: { type: String, default: null },
+      razorpayPaymentId: { type: String, default: null },
+      razorpayOrderIds: { type: [String], default: [] },
+      // Offline: who recorded it, with the receipt / UPI reference and a note.
+      recordedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+      reference: { type: String, default: null },
+      note: { type: String, default: null },
+    },
     // Veg / Non-veg ('standard') fleet. Chosen by the rider at first onboarding (vehicle step) or by
     // the super admin when adding a partner; changed later only through a fleet change request.
     fleetType: { type: String, enum: ['veg', 'standard'], default: 'standard' },
@@ -148,6 +179,9 @@ deliveryPartnerSchema.index({ status: 1 });
 // Registering a phone takes its token off any other rider (controllers/partner/profile.controller.js).
 deliveryPartnerSchema.index({ pushToken: 1 }, { partialFilterExpression: { pushToken: { $type: 'string' } } });
 deliveryPartnerSchema.index({ verificationStatus: 1 });
+// The admin's document review queue and filter (documents still to check or rejected).
+deliveryPartnerSchema.index({ 'documents.status': 1 });
+deliveryPartnerSchema.index({ 'securityFee.razorpayOrderIds': 1 });
 deliveryPartnerSchema.index({ crewCode: 1 }, { unique: true, partialFilterExpression: { crewCode: { $type: 'string' } } });
 deliveryPartnerSchema.index({ currentLocation: '2dsphere' });
 

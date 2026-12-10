@@ -12,6 +12,9 @@ import { sendSuccess } from '../../utils/ApiResponse.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import { logActivity } from '../../services/activityLog.service.js';
 import * as payoutService from '../../services/payout.service.js';
+import * as partnerDocuments from '../../services/partnerDocuments.service.js';
+import * as riderFee from '../../services/riderFee.service.js';
+import { DOCUMENT_FIELD_TYPES } from '../../config/partnerDocuments.config.js';
 
 const UPDATABLE_FIELDS = [
   'fullName',
@@ -26,18 +29,23 @@ const UPDATABLE_FIELDS = [
   'status',
 ];
 
-const DOCUMENT_FIELD_TYPES = {
-  aadharCard: 'aadhar_card',
-  drivingLicense: 'driving_license',
-  vehicleRc: 'vehicle_rc',
-  insuranceDocument: 'insurance_document',
-  profilePhoto: 'profile_photo',
+// ?documents= on the list: riders with a document still to check, rejected, or either.
+const DOCUMENT_LIST_FILTERS = {
+  pending: 'pending',
+  rejected: 'rejected',
+  attention: { $in: ['pending', 'rejected'] },
 };
 
 export const list = asyncHandler(async (req, res) => {
-  const { search, status, page = 1, limit = 20 } = req.query;
+  const { search, status, documents, page = 1, limit = 20 } = req.query;
   const filter = {};
   if (status) filter.status = status;
+  if (documents) {
+    if (!DOCUMENT_LIST_FILTERS[documents]) {
+      throw new ApiError(400, 'VALIDATION_ERROR', 'documents must be pending, rejected or attention');
+    }
+    filter['documents.status'] = DOCUMENT_LIST_FILTERS[documents];
+  }
   if (search) {
     filter.$or = [
       { fullName: { $regex: search, $options: 'i' } },
@@ -326,7 +334,15 @@ export const verify = asyncHandler(async (req, res) => {
   const { decision, notes } = result.data;
   const { verificationStatus, action } = VERIFY_DECISION_MAP[decision];
 
-  const update = { verificationStatus };
+  if (decision === 'approve') {
+    const current = await DeliveryPartner.findById(req.params.id).select('documents').lean();
+    if (!current) throw new ApiError(404, 'NOT_FOUND', 'Delivery partner not found');
+    // 409 DOCUMENTS_NOT_VERIFIED with { blocking: [{ type, label, status }] }.
+    partnerDocuments.assertDocumentsVerified(current);
+  }
+
+  // Any admin decision ends a pause for a missed re-upload deadline.
+  const update = { verificationStatus, pausedForDocuments: false };
   if (decision === 'approve') {
     update.verifiedAt = new Date();
     update.verifiedBy = req.user._id;
@@ -366,23 +382,83 @@ export const verify = asyncHandler(async (req, res) => {
 // `{ _id: false }` and documents are replaced-by-type on re-upload (see onboarding.controller.js),
 // so there's no stable per-upload id to match against the way Restaurant's accumulating,
 // individually-_id'd documents have; `type` is the correct stable identifier for this domain.
-const verifyDocumentSchema = z.object({ status: z.enum(['verified', 'rejected']) });
+// A rejection needs a reason (saved on the document and shown to the rider). A rejected required
+// document gives an approved rider 3 working days to replace it — see
+// services/partnerDocuments.service.js.
+const verifyDocumentSchema = z
+  .object({
+    status: z.enum(['verified', 'rejected']),
+    reason: z.string().trim().max(300).optional(),
+  })
+  .refine((data) => data.status === 'verified' || Boolean(data.reason), {
+    message: 'reason is required when rejecting a document',
+    path: ['reason'],
+  });
 
 export const verifyDocument = asyncHandler(async (req, res) => {
   const result = verifyDocumentSchema.safeParse(req.body);
   if (!result.success) {
     throw new ApiError(400, 'VALIDATION_ERROR', 'Invalid document status', result.error.flatten());
   }
-  const { status } = result.data;
+  const { status, reason } = result.data;
+  if (!mongoose.isValidObjectId(req.params.id)) throw new ApiError(404, 'NOT_FOUND', 'Delivery partner not found');
 
-  const updateResult = await DeliveryPartner.updateOne(
-    { _id: req.params.id, 'documents.type': req.params.docType },
-    { $set: { 'documents.$.status': status } }
-  );
-  if (updateResult.matchedCount === 0) {
-    throw new ApiError(404, 'NOT_FOUND', 'Delivery partner or document not found');
+  const { partner, outcome, reuploadBy } = await partnerDocuments.reviewDocument({
+    partnerId: req.params.id,
+    docType: req.params.docType,
+    status,
+    reason,
+    adminId: req.user._id,
+  });
+
+  await logActivity({
+    adminId: req.user._id,
+    action: status === 'verified' ? 'DELIVERY_PARTNER_DOCUMENT_VERIFIED' : 'DELIVERY_PARTNER_DOCUMENT_REJECTED',
+    targetType: 'delivery_partner',
+    targetId: partner._id,
+    metadata: { docType: req.params.docType, ...(reason ? { reason } : {}), outcome, reuploadBy },
+  });
+
+  sendSuccess(res, 200, 'Document status updated', {
+    documents: partner.documents,
+    verificationStatus: partner.verificationStatus,
+    status: partner.status,
+    outcome,
+    reuploadBy,
+  });
+});
+
+// The rider's ₹1,000 food safety fee paid outside the app (cash / UPI / bank transfer).
+const recordFeeSchema = z.object({
+  method: z.enum(['cash', 'upi', 'bank_transfer']),
+  reference: z.string().trim().max(100).optional(),
+  note: z.string().trim().max(300).optional(),
+});
+
+export const recordSecurityFee = asyncHandler(async (req, res) => {
+  const result = recordFeeSchema.safeParse(req.body);
+  if (!result.success) {
+    throw new ApiError(400, 'VALIDATION_ERROR', 'Invalid fee payment', result.error.flatten());
   }
-  sendSuccess(res, 200, 'Document status updated', null);
+  if (!mongoose.isValidObjectId(req.params.id)) throw new ApiError(404, 'NOT_FOUND', 'Delivery partner not found');
+  const partner = await riderFee.recordOffline({ partnerId: req.params.id, ...result.data, adminId: req.user._id });
+  await logActivity({
+    adminId: req.user._id,
+    action: 'DELIVERY_PARTNER_SECURITY_FEE_RECORDED',
+    targetType: 'delivery_partner',
+    targetId: partner._id,
+    metadata: result.data,
+  });
+  sendSuccess(res, 200, 'Food safety fee recorded', { securityFee: partner.securityFee });
+});
+
+// The "Documents to check" page and the counts behind its badge.
+export const documentReviewQueue = asyncHandler(async (req, res) => {
+  sendSuccess(res, 200, 'Documents to check', await partnerDocuments.reviewQueue());
+});
+
+export const documentReviewSummary = asyncHandler(async (req, res) => {
+  sendSuccess(res, 200, 'Document review summary', await partnerDocuments.reviewSummary());
 });
 
 // List/resolve for the partner-submitted fleet change requests (server/models/FleetChangeRequest.js,

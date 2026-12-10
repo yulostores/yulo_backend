@@ -36,6 +36,9 @@ process.env.NODE_ENV ??= 'test';
 // The weekly settlement tests run in weekly mode; the anytime-payout tests switch to 'anytime'
 // themselves (config/payoutMode.js __setPayoutModeForTests).
 process.env.RESTAURANT_PAYOUT_MODE ??= 'weekly';
+// Rider dispatch tests predate the food safety fee; the fee tests switch the rule on themselves
+// (config/partnerDocuments.config.js __setRiderFeeRequiredForTests).
+process.env.RIDER_SECURITY_FEE_REQUIRED ??= 'false';
 // Never connected to by anything that doesn't override it — DB tests use mongodb-memory-server
 // (test-utils/memoryMongo.mjs).
 process.env.MONGODB_URI = 'mongodb://127.0.0.1:1/never-connected';

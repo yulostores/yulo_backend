@@ -4,6 +4,8 @@ import * as uploadService from '../../services/upload.service.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { sendSuccess } from '../../utils/ApiResponse.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
+import { DOCUMENT_FIELD_TYPES, REQUIRED_DOCUMENT_TYPES } from '../../config/partnerDocuments.config.js';
+import { applyRiderUpload } from '../../services/partnerDocuments.service.js';
 
 // NOTE on activityLog.service.js: intentionally not used anywhere in this file. Its
 // AdminActivityLog model requires `adminId` (a ref to User) on every entry — these are
@@ -11,15 +13,6 @@ import { asyncHandler } from '../../utils/asyncHandler.js';
 // Force-fitting a partner's own id into an "adminId" field would create a dangling/incorrect
 // ref. A real partner-side audit trail would need its own log model; out of scope here.
 
-const DOCUMENT_FIELD_TYPES = {
-  aadharCard: 'aadhar_card',
-  drivingLicense: 'driving_license',
-  vehicleRc: 'vehicle_rc',
-  insuranceDocument: 'insurance_document',
-  profilePhoto: 'profile_photo',
-};
-
-const REQUIRED_DOCUMENT_TYPES = Object.values(DOCUMENT_FIELD_TYPES);
 
 const extractPublicId = (url) => url.match(/\/upload\/v\d+\/(.+)\.[a-zA-Z0-9]+$/)?.[1] ?? null;
 
@@ -31,7 +24,8 @@ const extractPublicId = (url) => url.match(/\/upload\/v\d+\/(.+)\.[a-zA-Z0-9]+$/
 // verified against a document or drives real money movement does. A post-approval edit must never
 // silently bypass verification on these.
 const KYC_SENSITIVE_PERSONAL_FIELDS = ['aadharNumber', 'panNumber'];
-const KYC_SENSITIVE_VEHICLE_FIELDS = ['number', 'rcNumber', 'insuranceNumber', 'insuranceValidTill'];
+// Insurance is optional (client, 2026-12-10), so renewing it never sends a rider back to review.
+const KYC_SENSITIVE_VEHICLE_FIELDS = ['number', 'rcNumber'];
 const KYC_SENSITIVE_BANK_FIELDS = ['accountNumber', 'ifscCode'];
 
 const valuesEqual = (a, b) => {
@@ -229,6 +223,10 @@ export const uploadOnboardingDocuments = asyncHandler(async (req, res) => {
   const newTypes = new Set(newDocuments.map((d) => d.type));
   const replacedDocuments = partner.documents.filter((d) => newTypes.has(d.type));
   partner.documents = partner.documents.filter((d) => !newTypes.has(d.type)).concat(newDocuments);
+  // An approved rider stays approved (the new file waits in the admin's "Documents to check"
+  // list); a rider paused for a missed deadline is approved again, and an account sent back during
+  // review returns to review, once no required document is still rejected.
+  const { restored, backToReview } = applyRiderUpload(partner, replacedDocuments);
   await partner.save();
 
   // Best-effort cleanup of the Cloudinary assets that were just superseded — otherwise every
@@ -240,7 +238,12 @@ export const uploadOnboardingDocuments = asyncHandler(async (req, res) => {
       .map((id) => uploadService.deleteImage(id).catch(() => {}))
   );
 
-  sendSuccess(res, 200, 'Documents uploaded', { documents: partner.documents });
+  sendSuccess(res, 200, 'Documents uploaded', {
+    documents: partner.documents,
+    verificationStatus: partner.verificationStatus,
+    restored,
+    backToReview,
+  });
 });
 
 export const submitForReview = asyncHandler(async (req, res) => {

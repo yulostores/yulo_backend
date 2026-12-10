@@ -13,6 +13,7 @@ import { env } from './config/env.js';
 import { startSettlementScheduler } from './jobs/settlementScheduler.js';
 import { isAnytimeMode } from './config/payoutMode.js';
 import { startCouponScheduler } from './jobs/couponScheduler.js';
+import { startPartnerDocumentScheduler } from './jobs/partnerDocumentScheduler.js';
 import { loadLiveActivityRestaurants, startLiveActivityAccessRefresh } from './services/liveActivityAccess.service.js';
 import logger from './utils/logger.js';
 // Registered here so the index build below covers them even before any route imports them:
@@ -92,6 +93,8 @@ server.listen(env.PORT, () => logger.info(`Server running on port ${env.PORT}`))
 const settlementScheduler = isAnytimeMode() ? { stop: async () => {} } : startSettlementScheduler();
 // Coupon expiry (02:00 IST) and expiry-reminder SMS (10:00 IST) — see jobs/couponScheduler.js.
 const couponScheduler = startCouponScheduler();
+// Riders past their document re-upload deadline go offline (every 10 min) — see jobs/partnerDocumentScheduler.js.
+const partnerDocumentScheduler = startPartnerDocumentScheduler();
 
 // Graceful shutdown (a deploy sends SIGTERM, then SIGKILL after a grace period). server.close()
 // alone never finishes while a Socket.IO client is connected — the instance used to hang until
@@ -112,6 +115,7 @@ const shutdown = async (signal) => {
   try {
     await settlementScheduler.stop();
     await couponScheduler.stop();
+    await partnerDocumentScheduler.stop();
     stopLiveActivityAccessRefresh();
     // Closes every socket and, with them, the HTTP server it is attached to.
     await new Promise((resolve) => io.close(() => resolve()));

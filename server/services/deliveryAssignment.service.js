@@ -1,3 +1,4 @@
+import { isRiderFeeRequired } from '../config/partnerDocuments.config.js';
 import Order from '../models/Order.js';
 import DeliveryPartner from '../models/DeliveryPartner.js';
 import Restaurant from '../models/Restaurant.js';
@@ -53,8 +54,12 @@ const formatAddress = (addr) => formatPostalAddress(addr ?? {}) || null;
 // still strictly 'searching', never once it's relaxed to 'fallback_any_partner') — restricts
 // candidates to that fleetType up front. Omitted entirely, behavior is byte-for-byte what it
 // was before veg-fleet existed: every active/approved partner is eligible, exactly as today.
+// Riders who haven't paid the food safety fee get no orders (services/riderFee.service.js) —
+// also covers anyone who was already online when the rule came in.
+const feePaidFilter = () => (isRiderFeeRequired() ? { 'securityFee.status': 'paid' } : {});
+
 const rankCandidates = async (restaurant, { requireFleetType } = {}) => {
-  const baseFilter = { status: 'active', verificationStatus: 'approved' };
+  const baseFilter = { status: 'active', verificationStatus: 'approved', ...feePaidFilter() };
   if (requireFleetType) baseFilter.fleetType = requireFleetType;
 
   if (!restaurant?.location?.coordinates) {
@@ -343,6 +348,7 @@ export const autoAssign = async (order) => {
     !(await DeliveryPartner.exists({
       status: 'active',
       verificationStatus: 'approved',
+      ...feePaidFilter(),
       pushToken: { $type: 'string' },
       currentLocationUpdatedAt: { $gte: pushCutoff },
     }))

@@ -3,6 +3,7 @@ import DeliveryPartner from '../../models/DeliveryPartner.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { sendSuccess } from '../../utils/ApiResponse.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
+import { feeBlocks, feeView } from '../../services/riderFee.service.js';
 
 const toggleSchema = z.object({ online: z.boolean() });
 
@@ -27,6 +28,9 @@ export const toggleDuty = asyncHandler(async (req, res) => {
 
   if (online && partner.verificationStatus !== 'approved') {
     throw new ApiError(403, 'NOT_VERIFIED', 'Complete verification before going online');
+  }
+  if (online && feeBlocks(partner)) {
+    throw new ApiError(403, 'SECURITY_FEE_UNPAID', 'Pay the food safety fee before going online', { fee: feeView(partner) });
   }
 
   partner.status = online ? 'active' : 'inactive';

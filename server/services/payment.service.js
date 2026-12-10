@@ -17,6 +17,7 @@ import { scheduleIssue as scheduleCouponIssue } from './couponIssue.service.js';
 import { settleFromWebhook as settleSmsCreditsFromWebhook, isCreditOrder } from './smsCredits.service.js';
 import { settleFromWebhook as settleJobApplicationFromWebhook, isApplicationOrder } from './jobApplication.service.js';
 import { settleFromWebhook as settlePartnerApplicationFromWebhook, isPartnerApplicationOrder } from './partnerApplication.service.js';
+import { settleFromWebhook as settleRiderFeeFromWebhook, isRiderFeeOrder } from './riderFee.service.js';
 
 // Rupee amounts in this codebase are plain numbers; Razorpay speaks paise. Rounded once here
 // so 357.1 * 100 = 35709.99999 never reaches the gateway or a comparison.
@@ -639,6 +640,11 @@ export const handleWebhookEvent = async (event) => {
 
   // "Choose your business" on the careers portal (services/partnerApplication.service.js; notes.kind 'partner_application').
   if (SETTLING_EVENTS.has(type) ? await settlePartnerApplicationFromWebhook(payment) : await isPartnerApplicationOrder(payment.order_id)) {
+    return 'processed';
+  }
+
+  // A rider's food safety fee (services/riderFee.service.js; notes.kind 'rider_security_fee').
+  if (SETTLING_EVENTS.has(type) ? await settleRiderFeeFromWebhook(payment) : await isRiderFeeOrder(payment.order_id)) {
     return 'processed';
   }
 

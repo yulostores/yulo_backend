@@ -18,7 +18,7 @@ const strayPaymentSchema = new mongoose.Schema(
   {
     kind: {
       type: String,
-      enum: ['duplicate_payment', 'bill_already_settled', 'bill_total_changed', 'refused_payment', 'dine_in_round_cancelled', 'seller_payment_refused', 'seller_duplicate_payment', 'sms_credits_payment_refused', 'sms_credits_duplicate_payment', 'job_application_payment_refused', 'job_application_duplicate_payment', 'partner_application_payment_refused', 'partner_application_duplicate_payment'],
+      enum: ['duplicate_payment', 'bill_already_settled', 'bill_total_changed', 'refused_payment', 'dine_in_round_cancelled', 'seller_payment_refused', 'seller_duplicate_payment', 'sms_credits_payment_refused', 'sms_credits_duplicate_payment', 'job_application_payment_refused', 'job_application_duplicate_payment', 'partner_application_payment_refused', 'partner_application_duplicate_payment', 'rider_fee_payment_refused', 'rider_fee_duplicate_payment'],
       required: true,
     },
     razorpayPaymentId: { type: String, required: true },
@@ -37,6 +37,8 @@ const strayPaymentSchema = new mongoose.Schema(
     jobApplicationId: { type: mongoose.Schema.Types.ObjectId, ref: 'JobApplication', default: null },
     // A "Choose your business" form fee we refused (services/partnerApplication.service.js).
     partnerApplicationId: { type: mongoose.Schema.Types.ObjectId, ref: 'PartnerApplication', default: null },
+    // A rider's food safety fee we refused, or paid a second time (services/riderFee.service.js).
+    deliveryPartnerId: { type: mongoose.Schema.Types.ObjectId, ref: 'DeliveryPartner', default: null },
     reason: { type: String, default: null },
     refund: { type: refundSchema, default: () => ({}) },
   },
