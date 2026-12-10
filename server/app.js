@@ -31,6 +31,7 @@ import adminRouter from './routes/admin/index.js';
 import partnerRouter from './routes/partner/index.js';
 import sellerRouter from './routes/seller/index.js';
 import careersRoutes from './routes/careers.routes.js';
+import riderFeeRoutes from './routes/riderFee.routes.js';
 
 const app = express();
 
@@ -46,7 +47,7 @@ app.use(helmet());
 // blanket helmet() above already set — so this sets res headers directly instead,
 // overwriting/removing them for requests matching this exact route only.
 // Applied to checkout.js too, so the script the page loads is served under the same policy.
-app.use(['/checkout.html', '/checkout.js'], (req, res, next) => {
+app.use(['/checkout.html', '/checkout.js', '/rider-fee.html', '/rider-fee.js'], (req, res, next) => {
   res.setHeader(
     'Content-Security-Policy',
     [
@@ -135,6 +136,8 @@ app.use('/api/partner', partnerRouter);
 app.use('/api/seller', sellerRouter);
 // Public careers portal (yulo_careers): job applications with a ₹100 form fee.
 app.use('/api/careers', careersRoutes);
+// The rider food safety fee checkout page's confirmation (public, signature-checked).
+app.use('/api/rider-fee', riderFeeRoutes);
 
 app.get('/health', (_, res) => res.json({ status: 'ok', timestamp: new Date().toISOString() }));
 

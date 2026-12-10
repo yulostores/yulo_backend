@@ -14,6 +14,7 @@ import { authenticatePartner } from '../../middleware/authenticatePartner.js';
 import { getPartnerConfig } from '../../controllers/partner/config.controller.js';
 import partnerLocationRoutes from './location.routes.js';
 import partnerCrewRoutes from './crew.routes.js';
+import partnerSecurityFeeRoutes from './securityFee.routes.js';
 
 const partnerRouter = Router();
 
@@ -33,6 +34,8 @@ partnerRouter.use('/support', partnerSupportRoutes);
 partnerRouter.use('/location', partnerLocationRoutes);
 // Friends and the Top 10 board (services/crew.service.js).
 partnerRouter.use('/crew', partnerCrewRoutes);
+// The ₹1,000 food safety fee (services/riderFee.service.js).
+partnerRouter.use('/security-fee', partnerSecurityFeeRoutes);
 // Runtime switches for the rider app (e.g. whether cash on delivery is on).
 partnerRouter.get('/config', authenticatePartner, getPartnerConfig);
 

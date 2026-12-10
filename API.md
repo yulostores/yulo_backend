@@ -4032,6 +4032,7 @@ GET /api/admin/delivery-partners
 | --- | --- | --- |
 | `search` | string | Matches `fullName`, `email`, or `phone` |
 | `status` | `"active"` | `"busy"` | `"inactive"` | `"suspended"` |  |
+| `documents` | `"pending"` \| `"rejected"` \| `"attention"` | Riders with a document still to check, rejected, or either. Anything else → `400` |
 | `page` | number | Default 1 |
 | `limit` | number | Default 20 |
 
@@ -4105,6 +4106,54 @@ DELETE /api/admin/delivery-partners/:id
 Hard delete — no other collection references `DeliveryPartner` yet. Logs `DELIVERY_PARTNER_REMOVED` before deleting.
 
 **Response** `200` — `data: null`
+
+---
+
+#### Rider document review and food safety fee
+
+Rules (client, 2026-12-10; `server/config/partnerDocuments.config.js`): Aadhaar (`aadhar_card`), driving licence, vehicle RC and selfie (`profile_photo`) are **required**; insurance is an optional upload (never blocks, no expiry tracking).
+
+```
+PATCH /api/admin/delivery-partners/:id/verify
+```
+
+`{ decision: "approve" | "reject" | "request_resubmission", notes? }` (`notes` required unless approving). **Approve** is refused with `409 DOCUMENTS_NOT_VERIFIED` unless every required document is `verified`; `details.blocking` lists them: `[{ type, label, status: "missing" | "pending" | "rejected" }]`. Any decision clears `pausedForDocuments`. The rider gets an inbox message + push for every decision.
+
+```
+PATCH /api/admin/delivery-partners/:id/documents/:docType/verify
+```
+
+`{ status: "verified" | "rejected", reason? }` — `reason` (max 300) is required to reject; it is saved on the document (`rejectionReason`, `reviewedAt`, `reviewedBy`) and sent to the rider (inbox + push, `type: "document_rejected"`). What a rejection does (`outcome`):
+
+| `outcome` | When | Effect |
+| --- | --- | --- |
+| `deadline` | required document, rider `approved` | Rider keeps working; `documents[].reuploadBy` = end (23:59 IST) of the 3rd working day (Mon–Sat). Past it, the sweep below takes them offline |
+| `resubmission` | required document, rider `under_review` | `verificationStatus: "resubmission_required"`, `verificationNotes: "<label>: <reason>"` |
+| `none` | insurance, or any other state | Message only |
+
+Verifying clears the reason and deadline. Logs `DELIVERY_PARTNER_DOCUMENT_VERIFIED` / `_REJECTED`. **Response** `200` — `data: { documents, verificationStatus, status, outcome, reuploadBy }`
+
+**Overdue sweep** (`jobs/partnerDocumentScheduler.js`, every 10 min, conditional updates so safe on several instances): an `approved` rider with a required document still `rejected` past `reuploadBy` → `resubmission_required`, `pausedForDocuments: true`, `active` → `inactive` (a `busy` rider finishes the delivery), inbox + push `document_overdue`.
+
+Rider uploads (`POST /api/partner/onboarding/documents`) reset that document to `pending` and set `documentsChangedAt`. An approved rider stays approved. Once no required document is still rejected: a `pausedForDocuments` rider is `approved` again straight away (`restored: true`, keeps working while it is checked); a `resubmission_required` application returns to `under_review` (`backToReview: true`). Changing insurance number/date no longer sends an approved rider back to review.
+
+```
+GET /api/admin/delivery-partners/document-review
+GET /api/admin/delivery-partners/document-review/summary
+```
+
+Queue: `data: { toCheck: [rider + pendingDocuments: [{ type, label, uploadedAt }]], waiting: [rider + rejectedDocuments: [{ type, label, reason, reuploadBy }], reuploadBy, overdue] }`. Summary: `data: { toCheck, rejected, attention, waitingReupload }` (rider counts; the admin sidebar badge shows `toCheck`).
+
+**Food safety fee** (₹1,000, `services/riderFee.service.js`). While `RIDER_SECURITY_FEE_REQUIRED` is not `false` (default on), a rider whose `securityFee.status` isn't `paid` gets `403 SECURITY_FEE_UNPAID` from `POST /partner/duty/toggle {online:true}` and no orders from the dispatcher.
+
+| Endpoint | Who | Notes |
+| --- | --- | --- |
+| `GET /api/partner/security-fee` | rider | `{ required, amountPaise, status, paidAt, method }`. If unpaid with a checkout open, asks Razorpay for that order's payments and settles a captured one |
+| `POST /api/partner/security-fee/checkout` | rider | Opens a Razorpay order (`notes.kind: "rider_security_fee"`) → `{ url, orderId, amountPaise }`; the app opens `url` (`/rider-fee.html`) in the browser. `409 ALREADY_PAID` |
+| `POST /api/rider-fee/verify` | public (the page) | `{ razorpay_order_id, razorpay_payment_id, razorpay_signature }`, HMAC-checked, amount and capture confirmed with Razorpay. Second payment → `409` and a `rider_fee_duplicate_payment` stray payment to refund; wrong amount → `400` + `rider_fee_payment_refused` |
+| `POST /api/admin/delivery-partners/:id/security-fee` | admin | Paid outside the app: `{ method: "cash" \| "upi" \| "bank_transfer", reference?, note? }`. `409` if already paid. Logs `DELIVERY_PARTNER_SECURITY_FEE_RECORDED` |
+
+The Razorpay webhook settles fee orders too (`payment.captured` / `order.paid`). Paid → inbox + push `security_fee_paid`.
 
 ---
 

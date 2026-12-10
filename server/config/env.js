@@ -47,6 +47,9 @@ const schema = z.object({
   RAZORPAY_KEY_ID: z.string().optional(),
   RAZORPAY_KEY_SECRET: z.string().optional(),
   RAZORPAY_WEBHOOK_SECRET: z.string().optional(),
+  // Riders must pay the ₹1,000 food safety fee before going online (config/partnerDocuments.config.js).
+  // 'false' turns that rule off without hiding the fee.
+  RIDER_SECURITY_FEE_REQUIRED: envFlag(true),
   // Dev/local only: lets the /payment/simulate endpoints mark an order or bill paid with no
   // gateway involved. Ignored outright when NODE_ENV=production — see config/payments.config.js.
   ALLOW_PAYMENT_SIMULATION: envFlag(false),

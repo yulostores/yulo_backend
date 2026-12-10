@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Yulo food safety fee</title>
+<style>
+  html, body { height: 100%; margin: 0; background: #FAFAF8; font-family: -apple-system, Roboto, sans-serif; color: #1A1A1A; }
+  main { display: flex; flex-direction: column; height: 100%; align-items: center; justify-content: center; text-align: center; padding: 0 28px; gap: 12px; }
+  h1 { font-size: 22px; margin: 0; }
+  p { font-size: 15px; color: #666; margin: 0; line-height: 1.45; }
+  .ok h1 { color: #17803D; }
+  .bad h1 { color: #B91C1C; }
+  button { display: none; margin-top: 8px; height: 50px; padding: 0 28px; border: 0; border-radius: 14px; background: #FF5F00; color: #fff; font-size: 16px; font-weight: 700; }
+</style>
+</head>
+<body>
+<main id="box">
+  <h1 id="title">Food safety fee</h1>
+  <p id="status">Loading payment…</p>
+  <button id="retry" type="button">Pay again</button>
+</main>
+<script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+<script src="/rider-fee.js"></script>
+</body>
+</html>
