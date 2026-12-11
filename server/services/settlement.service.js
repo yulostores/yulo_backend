@@ -11,6 +11,7 @@ import { ACCOUNT_PATHS, accountFingerprint, beneficiaryProblem, beneficiarySnaps
 import logger from '../utils/logger.js';
 import { getActiveSettings } from './financeSettings.service.js';
 import { logActivity } from './activityLog.service.js';
+import { PENALTY_CATEGORIES, QR_STAND_PRICE_PAISE, QR_STAND_GST_PERCENT, MAX_QR_STANDS } from '../config/transactions.config.js';
 
 // The weekly settlement: every unsettled row in a restaurant's ledger up to the end of a week,
 // claimed by one RestaurantSettlement and summed into what the restaurant is paid.
@@ -840,7 +841,19 @@ export const markPaidManually = async (id, utr, adminId, { creditedAt } = {}) =>
  * A manual ledger row for a restaurant — a correction (credit or debit) or a penalty (always a
  * debit, no GST). Lands in the current week's settlement.
  */
-export const addAdjustment = async ({ restaurantId, amountPaise, direction, kind = 'correction', note, adminId }) => {
+export const addAdjustment = async ({ restaurantId, amountPaise, direction, kind = 'correction', category = null, quantity = null, note, adminId }) => {
+  // A QR code stand is priced by the system: quantity × ₹250 + 18% GST, always a debit (Q14).
+  let qr = null;
+  if (kind === 'qr_stand') {
+    if (!Number.isInteger(quantity) || quantity < 1 || quantity > MAX_QR_STANDS) {
+      throw new ApiError(400, 'VALIDATION_ERROR', `Enter how many stands (1 to ${MAX_QR_STANDS})`);
+    }
+    const basePaise = quantity * QR_STAND_PRICE_PAISE;
+    const gstPaise = Math.round((basePaise * QR_STAND_GST_PERCENT) / 100);
+    qr = { quantity, unitPricePaise: QR_STAND_PRICE_PAISE, basePaise, gstPercent: QR_STAND_GST_PERCENT, gstPaise };
+    amountPaise = basePaise + gstPaise;
+    direction = 'debit';
+  }
   if (!mongoose.isValidObjectId(restaurantId)) throw new ApiError(400, 'VALIDATION_ERROR', 'Invalid restaurant id');
   if (!Number.isInteger(amountPaise) || amountPaise <= 0) {
     throw new ApiError(400, 'VALIDATION_ERROR', 'amountPaise must be a positive whole number of paise');
@@ -849,9 +862,13 @@ export const addAdjustment = async ({ restaurantId, amountPaise, direction, kind
     throw new ApiError(400, 'VALIDATION_ERROR', `An adjustment can be at most ₹${MAX_ADJUSTMENT_PAISE / 100} — split a larger one`);
   }
   if (!['credit', 'debit'].includes(direction)) throw new ApiError(400, 'VALIDATION_ERROR', 'direction must be credit or debit');
-  if (!['correction', 'penalty'].includes(kind)) throw new ApiError(400, 'VALIDATION_ERROR', 'kind must be correction or penalty');
+  if (!['correction', 'penalty', 'qr_stand'].includes(kind)) throw new ApiError(400, 'VALIDATION_ERROR', 'kind must be correction, penalty or qr_stand');
   if (kind === 'penalty' && direction !== 'debit') {
     throw new ApiError(400, 'VALIDATION_ERROR', 'A penalty is always a debit');
+  }
+  // Penalties carry a category the super admin picks (Q11); older callers without one get 'other'.
+  if (kind === 'penalty' && category != null && !PENALTY_CATEGORIES[category]) {
+    throw new ApiError(400, 'VALIDATION_ERROR', 'Choose a penalty category');
   }
   if (!note || !String(note).trim()) throw new ApiError(400, 'VALIDATION_ERROR', 'A note explaining the adjustment is required');
   if (!(await Restaurant.exists({ _id: restaurantId }))) throw new ApiError(404, 'NOT_FOUND', 'Restaurant not found');
@@ -861,8 +878,14 @@ export const addAdjustment = async ({ restaurantId, amountPaise, direction, kind
     type: 'adjustment',
     direction,
     amountPaise,
-    // Penalties carry no GST (§ Business rules); a correction is a plain money movement.
-    breakdown: { kind, gst: 0 },
+    // Penalties carry no GST (§ Business rules); a correction is a plain money movement; a QR
+    // stand carries its quantity and GST (shown in the ledger and the Transactions page).
+    breakdown:
+      kind === 'qr_stand'
+        ? { kind, ...qr, gst: qr.gstPaise }
+        : kind === 'penalty'
+          ? { kind, category: category ?? 'other', categoryLabel: PENALTY_CATEGORIES[category ?? 'other'], gst: 0 }
+          : { kind, gst: 0 },
     eligibleAt: new Date(),
     clearsAt: new Date(),
     createdBy: adminId,
@@ -873,7 +896,7 @@ export const addAdjustment = async ({ restaurantId, amountPaise, direction, kind
     action: `settlement.adjustment.${kind}`,
     targetType: 'restaurant',
     targetId: restaurantId,
-    metadata: { amountPaise, direction, note: entry.note, entryId: entry._id },
+    metadata: { amountPaise, direction, note: entry.note, entryId: entry._id, ...(kind === 'penalty' ? { category: category ?? 'other' } : {}), ...(qr ? { quantity: qr.quantity } : {}) },
   });
   return entry;
 };

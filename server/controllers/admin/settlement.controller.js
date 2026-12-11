@@ -106,13 +106,19 @@ export const adjust = asyncHandler(async (req, res) => {
   const body = parse(
     z.object({
       restaurantId: objectId,
-      amountPaise: z.number().int().positive().max(settlementService.MAX_ADJUSTMENT_PAISE),
-      direction: z.enum(['credit', 'debit']),
-      kind: z.enum(['correction', 'penalty']).default('correction'),
+      // A QR stand is priced by the server from `quantity`; any amount sent is ignored.
+      amountPaise: z.number().int().positive().max(settlementService.MAX_ADJUSTMENT_PAISE).optional(),
+      direction: z.enum(['credit', 'debit']).optional(),
+      kind: z.enum(['correction', 'penalty', 'qr_stand']).default('correction'),
+      category: z.string().trim().max(40).optional(),
+      quantity: z.number().int().optional(),
       note: z.string().trim().min(3).max(300),
     }),
     req.body
   );
+  if (body.kind !== 'qr_stand' && (body.amountPaise == null || body.direction == null)) {
+    throw new ApiError(400, 'VALIDATION_ERROR', 'Amount and direction are required');
+  }
   const entry = await settlementService.addAdjustment({ ...body, adminId: req.user._id });
   sendSuccess(res, 201, 'Adjustment recorded', { entry });
 });

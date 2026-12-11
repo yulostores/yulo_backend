@@ -380,7 +380,15 @@ const recordsOf = async (entries, settlement) => {
     let type = RECORD_TYPE_LABELS[e.type] ?? 'Record';
     if (e.type === 'order_earning') type = order?.type === 'takeaway' ? 'Takeaway order' : 'Delivery order';
     if (e.type === 'counter_platform_fee' && e.orderId) type = 'Counter order dues';
-    if (e.type === 'adjustment') type = e.breakdown?.kind === 'penalty' ? 'Penalty' : 'Adjustment';
+    if (e.type === 'adjustment') {
+      const b = e.breakdown ?? {};
+      type =
+        b.kind === 'penalty'
+          ? `Penalty${b.categoryLabel ? ` · ${b.categoryLabel}` : ''}`
+          : b.kind === 'qr_stand'
+            ? `QR code stand × ${b.quantity} (₹${(b.unitPricePaise ?? 0) / 100} + ${b.gstPercent}% GST)`
+            : 'Adjustment';
+    }
     return {
       entryId: e._id,
       kind: e.orderId ? 'order' : e.billId ? 'bill' : 'other',

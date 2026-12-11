@@ -16,6 +16,7 @@ import * as restaurantPayouts from '../../controllers/admin/restaurantPayouts.co
 import RestaurantSettlement from '../../models/RestaurantSettlement.js';
 import { isAnytimeMode } from '../../config/payoutMode.js';
 import { ApiError } from '../../utils/ApiError.js';
+import { authorizeRole } from '../../middleware/authorizeRole.js';
 
 const router = Router();
 
@@ -73,7 +74,8 @@ router.post('/weekly-report/riders/:payoutId/mark-paid', moneyReport.payRider);
 
 router.get('/settlements', settlements.list);
 router.post('/settlements/generate', weeklyRetired, settlements.generate);
-router.post('/settlements/adjustments', settlements.adjust);
+// Penalties, QR stands and corrections are the super admin's alone (client, 11 Dec 2026).
+router.post('/settlements/adjustments', authorizeRole('admin'), settlements.adjust);
 router.get('/settlements/export', settlements.exportWeek);
 router.get('/settlements/:id', settlements.detail);
 router.get('/settlements/:id/export', settlements.exportOne);
