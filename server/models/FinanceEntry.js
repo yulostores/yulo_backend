@@ -29,6 +29,9 @@ const financeEntrySchema = new mongoose.Schema(
     // Challan number (gst_payment), UTR / bill number (others).
     reference: { type: String, trim: true, default: '' },
     note: { type: String, trim: true, default: '' },
+    // The Yulo bank account it moved through (models/YuloBankAccount.js). Null = the account that
+    // was primary on `date`.
+    accountId: { type: mongoose.Schema.Types.ObjectId, ref: 'YuloBankAccount', default: null },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
     voidedAt: { type: Date, default: null },
     voidedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },

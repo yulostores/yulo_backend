@@ -5,6 +5,7 @@
 import mongoose from 'mongoose';
 import { z } from 'zod';
 import FinanceEntry from '../models/FinanceEntry.js';
+import YuloBankAccount from '../models/YuloBankAccount.js';
 import User from '../models/User.js';
 import { ENTRY_KINDS, ENTRY_MODES, EXPENSE_CATEGORIES, MONEY_RECEIVED_SOURCES } from '../config/transactions.config.js';
 import { logActivity } from './activityLog.service.js';
@@ -74,6 +75,7 @@ export const entryView = (e, names = new Map()) => ({
   mode: e.mode ?? null,
   reference: e.reference ?? '',
   note: e.note ?? '',
+  accountId: e.accountId ?? null,
   createdAt: e.createdAt,
   createdBy: names.get(String(e.createdBy)) ?? null,
   voided: Boolean(e.voidedAt),
@@ -90,6 +92,14 @@ export const createEntry = async (body, adminId) => {
   const v = parsed.data;
   const date = istMidnight(v.date);
   if (date.getTime() > Date.now() + 86_400_000) throw new ApiError(400, 'VALIDATION_ERROR', 'The date cannot be in the future');
+  // Optional: the bank account it went through (else the one primary on that date).
+  let accountId = null;
+  if (body.accountId) {
+    if (!mongoose.isValidObjectId(body.accountId) || !(await YuloBankAccount.exists({ _id: body.accountId }))) {
+      throw new ApiError(400, 'VALIDATION_ERROR', 'Choose one of the bank accounts');
+    }
+    accountId = body.accountId;
+  }
 
   const entry = await FinanceEntry.create({
     kind,
@@ -101,6 +111,7 @@ export const createEntry = async (body, adminId) => {
     mode: kind === 'opening_balance' || kind === 'bank_correction' ? null : v.mode ?? null,
     reference: v.reference ?? '',
     note: v.note ?? '',
+    accountId,
     createdBy: adminId,
   });
   await logActivity({ adminId, action: `finance.entry.${kind}`, targetType: 'finance_entry', targetId: entry._id, metadata: { amountPaise: entry.amountPaise, gstPaise: entry.gstPaise, date: v.date } });

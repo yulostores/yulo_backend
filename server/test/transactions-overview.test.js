@@ -21,6 +21,7 @@ const { default: RestaurantPayment } = await import('../models/RestaurantPayment
 const { default: Payout } = await import('../models/Payout.js');
 const { default: DeliveryPartner } = await import('../models/DeliveryPartner.js');
 const { default: RazorpaySettlement } = await import('../models/RazorpaySettlement.js');
+const { default: RazorpayPayment } = await import('../models/RazorpayPayment.js');
 const { default: AdminRole } = await import('../models/AdminRole.js');
 const { generateTokens } = await import('../services/auth.service.js');
 const { __setRazorpayForTests } = await import('../services/razorpayClient.js');
@@ -55,7 +56,7 @@ beforeEach(async () => {
     // (of ₹55; the restaurant pays ₹35), YPS ₹17.84, Razorpay ₹10.19.
     {
       _id: oid(), restaurantId: rid, type: 'delivery', status: 'delivered', paymentStatus: 'paid', paymentChannel: 'online', paymentMethod: 'online',
-      paidAt: ist('2026-12-02T10:00:00'), paymentAmountPaise: 43200,
+      paidAt: ist('2026-12-02T10:00:00'), paymentAmountPaise: 43200, razorpayPaymentId: 'pay_A',
       charges: { grandTotal: 43200, food: { gst: 1905 }, platformFee: { total: 1200, gst: 183 }, delivery: { total: 5500, gst: 839, customerPays: 2000, paidBy: 'split' }, tip: 0 },
       financials: { settlementCharge: { total: 1784, gst: 272, percent: 4.13 }, restaurantBorneDelivery: 3500, gateway: { total: 1019, tax: 155 } },
       deliveryAssignment: { earningsBreakdown: { basePay: 20, distancePay: 18, surgePay: 0, tip: 0, penalty: 0, computedAt: ist('2026-12-02T10:05:00') } },
@@ -278,29 +279,140 @@ test('only the super admin adds entries or syncs; team members can read the over
   assert.equal(sync.status, 403);
 });
 
-test('sync from Razorpay copies settlements once, however often it runs', async () => {
-  const calls = [];
-  __setRazorpayForTests({
-    settlements: {
-      all: async (q) => {
-        calls.push(q);
-        return { items: [
-          { id: 'setl_A', amount: 120000, fees: 0, tax: 0, status: 'processed', utr: 'UTRA', created_at: Math.floor(ist('2026-12-06T09:00:00').getTime() / 1000) },
-          { id: 'setl_1', amount: 300000, fees: 0, tax: 0, status: 'processed', utr: 'UTR1', created_at: Math.floor(ist('2026-12-04T09:00:00').getTime() / 1000) },
-        ] };
-      },
+const unix = (s) => Math.floor(ist(s).getTime() / 1000);
+const fakeRazorpay = (calls = []) => ({
+  payments: {
+    all: async (q) => {
+      calls.push(['payments', q]);
+      return { items: [
+        // A Yulo order (A) — matched, so not "other".
+        { id: 'pay_A', amount: 43200, fee: 1019, tax: 155, amount_refunded: 0, status: 'captured', method: 'upi', created_at: unix('2026-12-02T10:00:00') },
+        // Two trial payments with no Yulo record; one refunded in full.
+        { id: 'pay_T1', amount: 100000, fee: 2360, tax: 360, amount_refunded: 0, status: 'captured', method: 'card', description: 'Test', created_at: unix('2026-12-03T09:00:00') },
+        { id: 'pay_T2', amount: 50000, fee: 1180, tax: 180, amount_refunded: 50000, status: 'refunded', method: 'upi', created_at: unix('2026-12-03T10:00:00') },
+        // Never captured — not money.
+        { id: 'pay_F', amount: 99900, fee: 0, tax: 0, amount_refunded: 0, status: 'failed', created_at: unix('2026-12-03T11:00:00') },
+      ] };
     },
-  });
+  },
+  settlements: {
+    all: async (q) => {
+      calls.push(['settlements', q]);
+      return { items: [
+        { id: 'setl_A', amount: 120000, fees: 0, tax: 0, status: 'processed', utr: 'UTRA', created_at: unix('2026-12-06T09:00:00') },
+        { id: 'setl_1', amount: 300000, fees: 0, tax: 0, status: 'processed', utr: 'UTR1', created_at: unix('2026-12-04T09:00:00') },
+      ] };
+    },
+  },
+});
+
+test('sync from Razorpay: payments and settlements since the opening date, once however often it runs', async () => {
+  await post('/transactions/entries', { kind: 'opening_balance', date: '2026-11-30', amountPaise: 0 });
+  const calls = [];
+  __setRazorpayForTests(fakeRazorpay(calls));
   try {
     for (let k = 0; k < 2; k += 1) {
-      const res = await post('/transactions/razorpay-settlements/sync', { days: 30 });
+      const res = await post('/transactions/razorpay-settlements/sync', {});
       assert.equal(res.status, 200, JSON.stringify(res.body));
-      assert.equal(res.body.data.synced, 2);
+      assert.deepEqual([res.body.data.payments, res.body.data.settlements], [4, 2]);
     }
     assert.equal(await RazorpaySettlement.countDocuments(), 2);
-    assert.equal((await RazorpaySettlement.findOne({ settlementId: 'setl_A' }).lean()).utr, 'UTRA');
-    assert.equal(calls[0].count, 100);
+    assert.equal(await RazorpayPayment.countDocuments(), 4);
+    assert.equal(calls[0][1].from, unix('2024-01-01T00:00:00'), 'reads the whole account history');
+    assert.equal(calls[0][1].count, 100);
   } finally {
     __setRazorpayForTests(undefined);
   }
+});
+
+test('trial payments: listed with an editable description, shown in Inward but kept out of the totals and Net', async () => {
+  const base = await overview();
+  __setRazorpayForTests(fakeRazorpay());
+  try {
+    await post('/transactions/razorpay-settlements/sync', {});
+  } finally {
+    __setRazorpayForTests(undefined);
+  }
+  const before = await overview();
+  const other = lineOf(before.inward, 'other_razorpay');
+  assert.equal(other.totalPaise, 150000);
+  assert.equal(other.count, 2);
+  assert.equal(other.counted, false);
+  assert.match(other.note, /2 without a description/);
+  assert.equal(before.inward.totalPaise, base.inward.totalPaise, 'Inward total unchanged by trial payments');
+  assert.equal(before.netPaise, base.netPaise, 'Net unchanged by trial payments');
+
+  let res = await srv.get('/api/admin/transactions/razorpay-payments', admin);
+  assert.deepEqual(res.body.data.payments.map((p) => p.paymentId).sort(), ['pay_T1', 'pay_T2']);
+  res = await srv.request('PATCH', '/api/admin/transactions/razorpay-payments/pay_T1', { body: { description: 'Trial payment' }, headers: admin });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  assert.equal(res.body.data.payment.description, 'Trial payment');
+  // A re-sync keeps the super admin's description.
+  __setRazorpayForTests(fakeRazorpay());
+  try {
+    await post('/transactions/razorpay-settlements/sync', {});
+  } finally {
+    __setRazorpayForTests(undefined);
+  }
+  assert.equal((await RazorpayPayment.findOne({ paymentId: 'pay_T1' }).lean()).description, 'Trial payment');
+  assert.match(lineOf((await overview()).inward, 'other_razorpay').note, /1 without a description/);
+
+  // Held at Razorpay now comes from Razorpay's own figures: 1,932 + 500 + 1,000 captured − fees
+  // 45.59 − refund 500 − settled 4,200 → below zero, so it shows ₹0 and asks for another sync.
+  const held = lineOf((await overview()).cashInHand, 'razorpay_held');
+  assert.equal(held.totalPaise, 0);
+  assert.match(held.note, /settled more than/);
+});
+
+test('Held at Razorpay = Razorpay payments − fees − refunds − settled', async () => {
+  await RazorpaySettlement.deleteMany({});
+  __setRazorpayForTests({ ...fakeRazorpay(), settlements: { all: async () => ({ items: [{ id: 'setl_X', amount: 100000, created_at: unix('2026-12-04T09:00:00') }] }) } });
+  try {
+    await post('/transactions/razorpay-settlements/sync', {});
+  } finally {
+    __setRazorpayForTests(undefined);
+  }
+  const held = lineOf((await overview()).cashInHand, 'razorpay_held');
+  assert.equal(held.totalPaise, 43200 + 100000 + 50000 - (1019 + 2360 + 1180) - 50000 - 100000);
+  assert.match(held.note, /Razorpay's own figures/);
+});
+
+test('bank accounts: the first is primary; money counts on the account primary that day', async () => {
+  let res = await post('/transactions/bank-accounts', { bankName: 'HDFC Bank', accountNumber: '50100012345678', ifsc: 'hdfc0001234', holderName: 'Yulo Stores Pvt Ltd', label: 'HDFC current' });
+  assert.equal(res.status, 201, JSON.stringify(res.body));
+  const hdfc = res.body.data.account;
+  assert.equal(hdfc.isPrimary, true);
+  assert.equal(hdfc.ifsc, 'HDFC0001234');
+  res = await post('/transactions/bank-accounts', { bankName: 'HDFC Bank', accountNumber: '50100012345678', ifsc: 'HDFC0001234', holderName: 'Yulo' });
+  assert.equal(res.status, 409);
+  res = await post('/transactions/bank-accounts', { bankName: 'ICICI', accountNumber: '12', ifsc: 'ICIC0000001', holderName: 'Yulo' });
+  assert.equal(res.status, 400);
+  res = await post('/transactions/bank-accounts', { bankName: 'ICICI Bank', accountNumber: '000405001234', ifsc: 'ICIC0000004', holderName: 'Yulo Stores Pvt Ltd' });
+  const icici = res.body.data.account;
+  assert.equal(icici.isPrimary, false);
+
+  // Before the switch: opening ₹0 and ₹1,000 received → HDFC.
+  await post('/transactions/entries', { kind: 'opening_balance', date: '2026-11-30', amountPaise: 0 });
+  await post('/transactions/entries', { kind: 'money_received', category: 'owner_investment', date: '2026-12-01', amountPaise: 100000 });
+  res = await post(`/transactions/bank-accounts/${icici.id}/primary`, {});
+  assert.equal(res.status, 200);
+  // After the switch (dated today): ₹500 received → ICICI; an entry can also name its account.
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date(Date.now() + 60_000));
+  await post('/transactions/entries', { kind: 'money_received', category: 'other', date: today, amountPaise: 50000 });
+  await post('/transactions/entries', { kind: 'expense', category: 'rent', date: today, amountPaise: 20000, accountId: hdfc.id });
+
+  const d = await overview();
+  const bal = Object.fromEntries(d.cashInHand.accounts.map((a) => [a.ifsc, a.balancePaise]));
+  // Old money stays on HDFC; settlement (₹3,000, 4 Dec) and the rider fee (UPI, 1 Dec) were before the switch too.
+  assert.equal(bal.ICIC0000004 + bal.HDFC0001234, lineOf(d.cashInHand, 'bank').totalPaise);
+  assert.equal(bal.ICIC0000004, 50000 - 0);
+  assert.ok(d.cashInHand.accounts.find((a) => a.ifsc === 'ICIC0000004').isPrimary);
+  assert.match(d.cashInHand.accounts[0].accountNumber, /^•••• /, 'numbers are masked in the summary');
+
+  // Team accounts can't add or switch accounts.
+  const role = await AdminRole.create({ name: 'Accounts2', sections: [{ key: 'transactions', access: 'full' }] }).catch(() => null);
+  const member = await User.create({ name: 'Team2', email: 'team2@test.local', role: 'admin_member', adminRoleId: role?._id, isActive: true });
+  const team = { authorization: `Bearer ${generateTokens(member._id, 'admin_member').accessToken}` };
+  assert.equal((await post(`/transactions/bank-accounts/${hdfc.id}/primary`, {}, team)).status, 403);
+  assert.equal((await srv.request('PATCH', '/api/admin/transactions/razorpay-payments/pay_T1', { body: { description: 'x' }, headers: team })).status, 403);
 });

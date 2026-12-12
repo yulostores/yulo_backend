@@ -32,13 +32,14 @@ import Payout from '../models/Payout.js';
 import DeliveryPartner from '../models/DeliveryPartner.js';
 import FinanceEntry from '../models/FinanceEntry.js';
 import RazorpaySettlement from '../models/RazorpaySettlement.js';
+import RazorpayPayment from '../models/RazorpayPayment.js';
+import YuloBankAccount from '../models/YuloBankAccount.js';
 import { EXPENSE_CATEGORIES, FEE_GST_PERCENT } from '../config/transactions.config.js';
 import { getActiveSettings } from './financeSettings.service.js';
 import { balancesOf } from './restaurantPayouts.service.js';
-import { getRazorpay } from './razorpayClient.js';
 import { parseRange } from './transactions.service.js';
-import { ApiError } from '../utils/ApiError.js';
-import logger from '../utils/logger.js';
+import { DEFAULT_SYNC_START, unmatchedPayments } from './razorpaySync.service.js';
+import { primaryResolver, accountView } from './bankAccounts.service.js';
 
 // ── Small helpers ─────────────────────────────────────────────────────────────────────────────
 
@@ -285,7 +286,7 @@ const pickEntries = (rows, test) => rows.filter((r) => test(r._id)).reduce((a, r
 
 export const openingBalance = async () => {
   const e = await FinanceEntry.findOne({ kind: 'opening_balance', voidedAt: null }).sort({ date: -1, createdAt: -1 }).lean();
-  return e ? { amountPaise: e.amountPaise, date: e.date, id: e._id } : null;
+  return e ? { amountPaise: e.amountPaise, date: e.date, id: e._id, accountId: e.accountId ?? null } : null;
 };
 
 // ── The summary ────────────────────────────────────────────────────────────────────────────────
@@ -383,6 +384,22 @@ export const transactionsOverview = async ({ from, to } = {}) => {
     }),
   ].filter((l) => !(['refund_fees', 'corrections', 'tips', 'unmatched'].includes(l.key) && l.totalPaise === 0));
 
+  // Razorpay payments that match no Yulo record — trial payments (client, 12 Dec 2026). Shown, but
+  // kept out of the totals and Net: the money is real, the income is not.
+  const others = await unmatchedPayments(range);
+  const othersTotal = others.reduce((s, r) => s + r.amountPaise, 0);
+  if (othersTotal) {
+    const described = others.filter((r) => r.description).length;
+    inward.push(
+      line('other_razorpay', 'Trial / other Razorpay payments', {
+        total: othersTotal,
+        count: others.length,
+        counted: false,
+        note: `Paid through Razorpay with no Yulo record — not counted in the totals or Net${described < others.length ? ` · ${others.length - described} without a description` : ''}`,
+      })
+    );
+  }
+
   const gstCollectedLines = ['job_fee', 'partner_fee', 'seller_plan', 'sms_credits', 'customer_platform', 'delivery_customer', 'delivery_restaurant', 'yps', 'qr_stand'];
   const gstCollected = inward.filter((l) => gstCollectedLines.includes(l.key)).reduce((s, l) => s + l.gstPaise, 0);
   inward.push(line('gst_collected', 'GST collected', { total: gstCollected, gst: gstCollected, counted: false, note: 'Already inside the lines above — shown for the GST return' }));
@@ -456,80 +473,143 @@ export const transactionsOverview = async ({ from, to } = {}) => {
 };
 
 // ── Cash in hand: balances on the last day of the range, counted from the opening balance ───────
+// The opening balance's date (else 1 April 2026, the start of the financial year) is where counting
+// starts. Held at Razorpay comes from Razorpay's own figures once synced; every bank movement is
+// counted on the account that was primary on its day.
+
+const sumOf = (rows, f) => rows.reduce((s, r) => s + (f(r) || 0), 0);
 
 const cashInHand = async (end, { dueToRiders }) => {
   const opening = await openingBalance();
-  const window = { start: opening?.date ?? new Date(0), end };
-  const [orderSplit, billSplit, jobs, partners, plans, sms, riderFeeRows, refundRows, payouts, ridersPaid, entryRows, settled, restaurantBalances, lastSync] = await Promise.all([
+  const window = { start: opening?.date ?? DEFAULT_SYNC_START, end };
+  const inWindow = (field) => at(field, window);
+
+  const [synced, settlements, plans, sms, riderFeeDocs, entryRows, weeklyPaid, restaurantPaid, ridersPaid, accounts, resolve, restaurantBalances, lastSync, settledAllTime, orderSplit, billSplit, jobs, partners, refundRows, strays, planModes, smsModes, feeModes] = await Promise.all([
+    // Held at Razorpay is a running total over the account's whole history (up to the "To" date).
+    one(RazorpayPayment.aggregate([
+      { $match: { status: { $in: ['captured', 'refunded'] }, paidAt: { $lt: end } } },
+      { $group: { _id: null, amount: sum('$amountPaise'), fee: sum('$feePaise'), refunded: sum('$amountRefundedPaise'), count: sum(1) } },
+    ])),
+    RazorpaySettlement.find(inWindow('settledAt')).select('amountPaise settledAt').lean(),
+    SellerSubscription.find({ ...inWindow('activatedAt'), 'payment.method': 'manual' }).select('activatedAt payment').lean(),
+    SmsCreditPurchase.find({ status: 'paid', ...inWindow('paidAt'), 'payment.method': 'manual' }).select('paidAt payment totalPaise').lean(),
+    DeliveryPartner.find({ 'securityFee.status': 'paid', ...inWindow('securityFee.paidAt'), 'securityFee.method': { $nin: ['online', null] } }).select('securityFee').lean(),
+    FinanceEntry.find({ voidedAt: null, kind: { $in: ['expense', 'gst_payment', 'money_received', 'bank_correction'] }, ...inWindow('date') }).lean(),
+    RestaurantSettlement.find({ status: 'paid', ...inWindow('payout.paidAt') }).select('payout totals').lean(),
+    RestaurantPayment.find(inWindow('paidAt')).select('paidAt amountPaise mode').lean(),
+    Payout.find({ status: 'paid', periodType: 'weekly', ...inWindow('paidAt') }).select('paidAt netPayable').lean(),
+    YuloBankAccount.find().sort({ isPrimary: -1, createdAt: 1 }).lean(),
+    primaryResolver(),
+    balancesOf(),
+    RazorpaySettlement.findOne().sort({ updatedAt: -1 }).select('updatedAt').lean(),
+    one(RazorpaySettlement.aggregate([{ $match: { settledAt: { $lt: end } } }, { $group: { _id: null, total: sum('$amountPaise') } }])),
     one(paymentSplit(Order, ONLINE_ORDER, window)),
     one(paymentSplit(Bill, ONLINE_BILL, window)),
     applicationFees(JobApplication, window),
     applicationFees(PartnerApplication, window),
+    refunds(window),
+    strayPayments(window),
     sellerPlans(window),
     smsPurchases(window),
     riderFees(window),
-    refunds(window),
-    restaurantPayouts(window),
-    riderPaid(at('paidAt', window)),
-    entries(window, ['expense', 'gst_payment', 'money_received', 'bank_correction']),
-    one(RazorpaySettlement.aggregate([{ $match: at('settledAt', window) }, { $group: { _id: null, total: sum('$amountPaise'), count: sum(1) } }])),
-    balancesOf(),
-    RazorpaySettlement.findOne().sort({ updatedAt: -1 }).select('updatedAt').lean(),
   ]);
-  const stray = await strayPayments(window);
-  const pay = addSplits(orderSplit, billSplit);
-  const planM = byMode(plans);
-  const smsM = byMode(sms);
-  const feeM = byMode(riderFeeRows);
 
-  // Razorpay: money in, minus its fees, refunds sent and what it has settled to the bank.
-  const atRazorpayIn = (pay.paid ?? 0) + (jobs.total ?? 0) + (partners.total ?? 0) + planM.online + smsM.online + feeM.online + (stray.total ?? 0);
-  const refundsSent = refundRows.completed.total + refundRows.processing.total;
-  const settledToBank = settled.total ?? 0;
-  const heldAtRazorpay = atRazorpayIn - (pay.gateway ?? 0) - refundsSent - settledToBank;
-
-  // Money paid to Yulo directly (seller plans, SMS, rider fees recorded by an admin).
-  const directCash = planM.cash + smsM.cash + feeM.cash;
-  const directBank = planM.direct + smsM.direct + feeM.direct - directCash;
-
-  const received = (cash) => pickEntries(entryRows, (id) => id.kind === 'money_received' && id.cash === cash).amount;
-  const spent = (cash) => {
-    const e = pickEntries(entryRows, (id) => (id.kind === 'expense' || id.kind === 'gst_payment') && id.cash === cash);
-    return e.amount + e.gst;
+  // Every movement into or out of the bank: { at, amount (± paise), source, accountId? }.
+  const moves = [];
+  const add = (atDate, amount, source, accountId = null) => amount && moves.push({ at: atDate, amount, source, accountId: accountId ? String(accountId) : null });
+  // A manual entry has a date but no time. Typed in on that same day: it counts at the moment it
+  // was saved (so entries made before a primary switch stay on the old account). Back-dated: at the
+  // end of its day.
+  const entryAt = (e) => {
+    const dayStart = new Date(e.date).getTime();
+    const saved = new Date(e.createdAt ?? 0).getTime();
+    return saved >= dayStart && saved < dayStart + 86_400_000 ? new Date(saved) : new Date(dayStart + 86_400_000 - 1);
   };
-  const corrections = pickEntries(entryRows, (id) => id.kind === 'bank_correction' && id.direction === 'in').amount - pickEntries(entryRows, (id) => id.kind === 'bank_correction' && id.direction === 'out').amount;
+  for (const s of settlements) add(s.settledAt, s.amountPaise, 'settled');
+  const direct = { cash: 0 };
+  const directIn = (atDate, amount, mode) => (mode === 'cash' ? (direct.cash += amount) : add(atDate, amount, 'direct'));
+  for (const p of plans) directIn(p.activatedAt, p.payment?.amountPaise ?? 0, p.payment?.manual?.mode);
+  for (const p of sms) directIn(p.paidAt, p.payment?.amountPaise ?? p.totalPaise ?? 0, p.payment?.manual?.mode);
+  for (const r of riderFeeDocs) directIn(r.securityFee.paidAt, r.securityFee.amountPaise ?? 0, r.securityFee.method);
+  let cashSpent = 0;
+  for (const e of entryRows) {
+    const cash = e.mode === 'cash';
+    if (e.kind === 'money_received') cash ? (direct.cash += e.amountPaise) : add(entryAt(e), e.amountPaise, 'direct', e.accountId);
+    else if (e.kind === 'bank_correction') add(entryAt(e), e.direction === 'out' ? -e.amountPaise : e.amountPaise, 'correction', e.accountId);
+    else {
+      const out = e.amountPaise + (e.kind === 'expense' ? e.gstPaise ?? 0 : 0);
+      cash ? (cashSpent += out) : add(entryAt(e), -out, 'paid', e.accountId);
+    }
+  }
+  for (const s of weeklyPaid) add(s.payout?.paidAt, -(s.totals?.netPayable ?? 0), 'paid');
+  for (const r of restaurantPaid) (r.mode === 'cash' ? (cashSpent += r.amountPaise) : add(r.paidAt, -r.amountPaise, 'paid'));
+  for (const r of ridersPaid) add(r.paidAt, -Math.round((r.netPayable ?? 0) * 100), 'paid');
 
-  const bank =
-    (opening?.amountPaise ?? 0) + settledToBank + directBank + received(false) + corrections - (payouts.total - payouts.cash) - (ridersPaid.total ?? 0) - spent(false);
-  const cash = directCash + received(true) - payouts.cash - spent(true);
+  const openingAmount = opening?.amountPaise ?? 0;
+  const bySource = (src) => sumOf(moves.filter((m) => m.source === src), (m) => m.amount);
+  const bank = openingAmount + sumOf(moves, (m) => m.amount);
+
+  // Per account: the opening balance on its account, each movement on the account primary that day.
+  const perAccount = new Map(accounts.map((a) => [String(a._id), 0]));
+  if (accounts.length) {
+    const openingAccount = opening?.accountId ? String(opening.accountId) : resolve(window.start);
+    perAccount.set(openingAccount, (perAccount.get(openingAccount) ?? 0) + openingAmount);
+    for (const m of moves) {
+      const id = m.accountId ?? resolve(m.at);
+      perAccount.set(id, (perAccount.get(id) ?? 0) + m.amount);
+    }
+  }
+
+  // Held at Razorpay. Synced: Razorpay's own payments − fees − refunds − settled. Not synced yet:
+  // estimated from Yulo's records.
+  const pay = addSplits(orderSplit, billSplit);
+  const settledTotal = sumOf(settlements, (s) => s.amountPaise);
+  const usingRazorpay = (synced.count ?? 0) > 0;
+  const received = usingRazorpay
+    ? synced.amount
+    : (pay.paid ?? 0) + (jobs.total ?? 0) + (partners.total ?? 0) + (strays.total ?? 0) + byMode(planModes).online + byMode(smsModes).online + byMode(feeModes).online;
+  const fees = usingRazorpay ? synced.fee : pay.gateway ?? 0;
+  const refunded = usingRazorpay ? synced.refunded : refundRows.completed.total + refundRows.processing.total;
+  const settledForHeld = usingRazorpay ? settledAllTime.total ?? 0 : settledTotal;
+  const heldRaw = received - fees - refunded - settledForHeld;
+  const held = Math.max(0, heldRaw);
   const owedToRestaurants = [...restaurantBalances.values()].reduce((s, b) => s + Math.max(0, b.balancePaise), 0);
 
   return {
     opening: opening ? { amountPaise: opening.amountPaise, date: opening.date } : null,
+    countedFrom: window.start,
+    accounts: accounts.map((a) => ({ ...accountView(a, { full: false }), balancePaise: perAccount.get(String(a._id)) ?? 0 })),
     lines: [
       line('bank', 'Bank', {
         total: bank,
-        note: opening ? '' : 'No opening balance entered yet — counted from zero',
+        note: opening ? '' : 'No opening balance entered — counted from ₹0 on 1 Apr 2026',
         parts: [
-          { label: 'Opening balance', totalPaise: opening?.amountPaise ?? 0 },
-          { label: 'Settled from Razorpay', totalPaise: settledToBank, count: settled.count ?? 0 },
-          { label: 'Paid to Yulo directly (bank / UPI)', totalPaise: directBank + received(false) },
-          { label: 'Corrections', totalPaise: corrections },
-          { label: 'Payments marked paid', totalPaise: -((payouts.total - payouts.cash) + (ridersPaid.total ?? 0) + spent(false)) },
+          ...accounts.map((a) => ({ label: `${a.label || a.bankName} •••• ${String(a.accountNumber).slice(-4)}${a.isPrimary ? ' (primary)' : ''}`, totalPaise: perAccount.get(String(a._id)) ?? 0 })),
+          { label: 'Opening balance', totalPaise: openingAmount },
+          { label: 'Settled from Razorpay', totalPaise: settledTotal, count: settlements.length },
+          { label: 'Paid to Yulo directly (bank / UPI)', totalPaise: bySource('direct') },
+          { label: 'Corrections', totalPaise: bySource('correction') },
+          { label: 'Payments marked paid', totalPaise: bySource('paid') },
         ],
       }),
       line('razorpay_held', 'Held at Razorpay (not settled yet)', {
-        total: heldAtRazorpay,
-        note: lastSync ? '' : 'No Razorpay settlements synced yet (super admin: Sync from Razorpay)',
+        total: held,
+        note: !lastSync
+          ? 'Not synced from Razorpay yet — estimated from Yulo\'s records'
+          : heldRaw < 0
+            ? 'Razorpay settled more than the payments synced — press Sync from Razorpay again'
+            : usingRazorpay
+              ? 'From Razorpay\'s own figures, over the whole account'
+              : '',
         parts: [
-          { label: 'Reached Razorpay', totalPaise: atRazorpayIn },
-          { label: 'Razorpay fees', totalPaise: -(pay.gateway ?? 0) },
-          { label: 'Refunded', totalPaise: -refundsSent },
-          { label: 'Settled to bank', totalPaise: -settledToBank },
+          { label: 'Payments received', totalPaise: received },
+          { label: 'Razorpay fees', totalPaise: -fees },
+          { label: 'Refunded', totalPaise: -refunded },
+          { label: 'Settled to bank', totalPaise: -settledForHeld },
         ],
       }),
       line('razorpay_on_hold', 'Razorpay on hold (disputes)', { live: false, note: 'Disputed payments are not tracked yet' }),
-      line('cash', 'Cash with Yulo', { total: cash, note: 'Cash payments recorded by admins, minus cash spent' }),
+      line('cash', 'Cash with Yulo', { total: direct.cash - cashSpent, note: 'Cash payments recorded by admins, minus cash spent' }),
       line('to_distribute', 'To be paid out', {
         total: owedToRestaurants + dueToRiders,
         counted: false,
@@ -538,54 +618,8 @@ const cashInHand = async (end, { dueToRiders }) => {
           { label: 'Owed to riders', totalPaise: dueToRiders },
         ],
       }),
-      line('refunded', 'Refunded', { total: refundsSent, counted: false }),
+      line('refunded', 'Refunded', { total: refunded, counted: false }),
     ],
     settlementsSyncedAt: lastSync?.updatedAt ?? null,
   };
-};
-
-// ── Razorpay settlements sync ──────────────────────────────────────────────────────────────────
-
-const MAX_SYNC_DAYS = 90;
-const PAGE = 100;
-
-/** Copy Razorpay's settlements for the last `days` days into RazorpaySettlement. */
-export const syncRazorpaySettlements = async ({ days = 30 } = {}) => {
-  const rzp = getRazorpay();
-  if (!rzp) throw new ApiError(503, 'GATEWAY_UNAVAILABLE', 'Razorpay is not configured');
-  const span = Math.min(MAX_SYNC_DAYS, Math.max(1, Number.parseInt(days, 10) || 30));
-  const to = Math.floor(Date.now() / 1000);
-  const from = to - span * 86_400;
-  let skip = 0;
-  let synced = 0;
-  for (;;) {
-    let res;
-    try {
-      res = await rzp.settlements.all({ from, to, count: PAGE, skip });
-    } catch (err) {
-      logger.error({ err: err?.error ?? err?.message }, 'Razorpay settlements fetch failed');
-      throw new ApiError(502, 'GATEWAY_ERROR', 'Could not read settlements from Razorpay. Try again in a minute.');
-    }
-    const items = res?.items ?? [];
-    for (const s of items) {
-      await RazorpaySettlement.updateOne(
-        { settlementId: s.id },
-        {
-          $set: {
-            amountPaise: Number(s.amount) || 0,
-            feesPaise: Number(s.fees) || 0,
-            taxPaise: Number(s.tax) || 0,
-            status: s.status ?? null,
-            utr: s.utr ?? null,
-            settledAt: new Date((Number(s.created_at) || 0) * 1000),
-          },
-        },
-        { upsert: true }
-      );
-      synced += 1;
-    }
-    if (items.length < PAGE) break;
-    skip += PAGE;
-  }
-  return { synced, days: span };
 };
