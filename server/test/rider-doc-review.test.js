@@ -1,5 +1,6 @@
-// Rider documents and the food safety fee (client decisions 2026-12-10): approval needs Aadhaar,
-// licence, RC and selfie verified (insurance optional); a rejected required document gives an
+// Rider documents and the food safety fee (client decisions 2026-12-10, 2026-12-16): approval
+// needs the rider's required documents verified (default Aadhaar + selfie; an admin can make any
+// document required or optional per rider); a rejected required document gives an
 // approved rider 3 working days, then takes them offline until they re-upload; the admin's
 // "Documents to check" queue; the ₹1,000 fee paid online (page verify, webhook, status check) or
 // recorded by an admin, and unpaid riders kept offline. Fake Razorpay, in-memory MongoDB.
@@ -78,22 +79,24 @@ const replaceDoc = async (p, type) => {
 
 // ── Documents ────────────────────────────────────────────────────────────────
 
-test('approve needs Aadhaar, licence, RC and selfie verified — insurance is optional', async () => {
+test('approve needs Aadhaar and selfie verified by default — licence, RC and insurance are optional', async () => {
   const p = await rider({
     verificationStatus: 'under_review',
-    documents: allDocs('verified', { driving_license: 'rejected', profile_photo: 'pending' }).filter((d) => !['vehicle_rc', 'insurance_document'].includes(d.type)),
+    documents: allDocs('verified', { aadhar_card: 'rejected', profile_photo: 'pending', driving_license: 'rejected' }).filter(
+      (d) => !['vehicle_rc', 'insurance_document'].includes(d.type)
+    ),
   });
   let res = await verify(p._id, { decision: 'approve' });
   assert.equal(res.status, 409, JSON.stringify(res.body));
   assert.deepEqual(
     res.body.details.blocking.map((b) => `${b.type}:${b.status}`).sort(),
-    ['driving_license:rejected', 'profile_photo:pending', 'vehicle_rc:missing']
+    ['aadhar_card:rejected', 'profile_photo:pending']
   );
 
-  // Insurance missing or rejected never blocks.
+  // Optional documents missing or rejected never block.
   await DeliveryPartner.updateOne(
     { _id: p._id },
-    { $set: { documents: allDocs('verified', { insurance_document: 'rejected' }) } }
+    { $set: { documents: allDocs('verified', { driving_license: 'rejected', insurance_document: 'rejected' }).filter((d) => d.type !== 'vehicle_rc') } }
   );
   res = await verify(p._id, { decision: 'approve' });
   assert.equal(res.status, 200, JSON.stringify(res.body));
@@ -112,18 +115,18 @@ test('re-upload deadline is 3 working days, Sundays skipped, ending at midnight 
 test('rejecting a required document of an approved rider: keeps working, gets the reason and a deadline', async () => {
   const p = await rider({ verificationStatus: 'approved', status: 'active', verifiedAt: new Date(), documents: allDocs() });
 
-  let res = await reviewDoc(p._id, 'vehicle_rc', { status: 'rejected' });
+  let res = await reviewDoc(p._id, 'aadhar_card', { status: 'rejected' });
   assert.equal(res.status, 400, 'no reason → refused');
 
-  res = await reviewDoc(p._id, 'vehicle_rc', { status: 'rejected', reason: 'RC number not readable' });
+  res = await reviewDoc(p._id, 'aadhar_card', { status: 'rejected', reason: 'Number not readable' });
   assert.equal(res.status, 200, JSON.stringify(res.body));
   assert.equal(res.body.data.outcome, 'deadline');
   assert.ok(res.body.data.reuploadBy);
 
   const after = await fresh(p);
-  const rc = after.documents.find((d) => d.type === 'vehicle_rc');
+  const rc = after.documents.find((d) => d.type === 'aadhar_card');
   assert.equal(rc.status, 'rejected');
-  assert.equal(rc.rejectionReason, 'RC number not readable');
+  assert.equal(rc.rejectionReason, 'Number not readable');
   assert.equal(String(rc.reviewedBy), String(admin._id));
   assert.ok(rc.reuploadBy > new Date());
   assert.equal(after.verificationStatus, 'approved', 'still approved');
@@ -131,18 +134,96 @@ test('rejecting a required document of an approved rider: keeps working, gets th
 
   const [n] = await PartnerNotification.find({ partnerId: p._id }).lean();
   assert.equal(n.type, 'document_rejected');
-  assert.equal(n.title, 'Vehicle RC rejected');
-  assert.match(n.body, /RC number not readable/);
+  assert.equal(n.title, 'Aadhaar / Voter ID rejected');
+  assert.match(n.body, /Number not readable/);
   assert.match(n.body, /by \w{3}, \d+ \w{3}/);
 });
 
-test('rejecting insurance (optional) only tells the rider', async () => {
+test('rejecting an optional document (insurance, licence, RC by default) only tells the rider', async () => {
   const p = await rider({ verificationStatus: 'approved', status: 'active', documents: allDocs() });
-  const res = await reviewDoc(p._id, 'insurance_document', { status: 'rejected', reason: 'Expired policy' });
-  assert.equal(res.body.data.outcome, 'none');
+  for (const type of ['insurance_document', 'driving_license', 'vehicle_rc']) {
+    const res = await reviewDoc(p._id, type, { status: 'rejected', reason: 'Not readable' });
+    assert.equal(res.body.data.outcome, 'none', type);
+  }
   const after = await fresh(p);
-  assert.equal(after.documents.find((d) => d.type === 'insurance_document').reuploadBy, null);
-  assert.equal(await PartnerNotification.countDocuments({ partnerId: p._id, type: 'document_rejected' }), 1);
+  assert.ok(after.documents.every((d) => d.reuploadBy === null));
+  assert.equal(after.verificationStatus, 'approved');
+  assert.equal(await PartnerNotification.countDocuments({ partnerId: p._id, type: 'document_rejected' }), 3);
+  assert.deepEqual(await runPartnerDocumentTick({ now: new Date(Date.now() + 30 * 86400_000) }), { paused: 0, released: 0 });
+});
+
+test('per-rider requirements: admin makes a document required or optional for one rider', async () => {
+  const p = await rider({ verificationStatus: 'approved', status: 'active', documents: allDocs('verified', { driving_license: 'rejected' }) });
+  const set = (requirements) =>
+    srv.request('PATCH', `/api/admin/delivery-partners/${p._id}/document-requirements`, { headers: asAdmin(), body: { requirements } });
+
+  // Defaults shown to the admin and to the rider's app.
+  let res = await srv.request('GET', `/api/admin/delivery-partners/${p._id}`, { headers: asAdmin() });
+  assert.deepEqual(
+    res.body.data.documentRequirements.map((r) => `${r.type}:${r.required}:${r.source}`),
+    ['aadhar_card:true:default', 'driving_license:false:default', 'vehicle_rc:false:default', 'insurance_document:false:default', 'profile_photo:true:default']
+  );
+  res = await srv.request('GET', '/api/partner/onboarding/status', { headers: asRider(p) });
+  assert.deepEqual(res.body.data.requiredDocuments, ['aadhar_card', 'profile_photo']);
+
+  assert.equal((await set({ passport: true })).status, 400, 'unknown type refused');
+  assert.equal((await set({})).status, 400, 'nothing to change refused');
+
+  // The rejected licence becomes required: 3 working days to replace it, and the rider is told.
+  res = await set({ driving_license: true });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  assert.equal(res.body.data.documentRequirements.find((r) => r.type === 'driving_license').source, 'admin');
+  let after = await fresh(p);
+  const dl = after.documents.find((d) => d.type === 'driving_license');
+  assert.ok(dl.reuploadBy > new Date());
+  assert.equal(await PartnerNotification.countDocuments({ partnerId: p._id, title: 'Driving licence needed' }), 1);
+  res = await srv.request('GET', '/api/partner/onboarding/status', { headers: asRider(p) });
+  assert.deepEqual(res.body.data.requiredDocuments, ['aadhar_card', 'driving_license', 'profile_photo']);
+
+  // Past the deadline the rider is paused; making it optional again gives approval back.
+  assert.equal((await runPartnerDocumentTick({ now: new Date(dl.reuploadBy.getTime() + 60_000) })).paused, 1);
+  assert.equal((await fresh(p)).pausedForDocuments, true);
+  res = await set({ driving_license: false });
+  assert.equal(res.body.data.released, true);
+  after = await fresh(p);
+  assert.equal(after.verificationStatus, 'approved');
+  assert.equal(after.pausedForDocuments, false);
+  assert.equal(after.documents.find((d) => d.type === 'driving_license').reuploadBy, null);
+  assert.equal(await PartnerNotification.countDocuments({ partnerId: p._id, type: 'document_unpaused' }), 1);
+
+  // Selfie made optional for this rider: approval no longer waits for it. null = back to default.
+  const q = await rider({ verificationStatus: 'under_review', documents: allDocs('verified', { profile_photo: 'pending' }) });
+  assert.equal((await verify(q._id, { decision: 'approve' })).status, 409);
+  await srv.request('PATCH', `/api/admin/delivery-partners/${q._id}/document-requirements`, {
+    headers: asAdmin(),
+    body: { requirements: { profile_photo: false } },
+  });
+  assert.equal((await verify(q._id, { decision: 'approve' })).status, 200);
+  res = await srv.request('PATCH', `/api/admin/delivery-partners/${q._id}/document-requirements`, {
+    headers: asAdmin(),
+    body: { requirements: { profile_photo: null } },
+  });
+  assert.equal(res.body.data.documentRequirements.find((r) => r.type === 'profile_photo').source, 'default');
+});
+
+test('a rider paused for a licence before it became optional is released by the sweep', async () => {
+  // Legacy data: paused under the old rules (licence required) with a passed deadline.
+  const p = await rider({
+    verificationStatus: 'resubmission_required',
+    pausedForDocuments: true,
+    status: 'inactive',
+    documents: allDocs('verified', { driving_license: 'rejected' }),
+  });
+  await DeliveryPartner.updateOne(
+    { _id: p._id, 'documents.type': 'driving_license' },
+    { $set: { 'documents.$.reuploadBy': new Date(Date.now() - 1000) } }
+  );
+  const queue = await docs.reviewQueue();
+  assert.equal(queue.waiting.length, 0, 'not in the waiting list');
+  assert.deepEqual(await runPartnerDocumentTick(), { paused: 0, released: 1 });
+  const after = await fresh(p);
+  assert.equal(after.verificationStatus, 'approved');
+  assert.equal(after.pausedForDocuments, false);
 });
 
 test('rejecting during review sends the application back to the rider', async () => {
@@ -156,29 +237,29 @@ test('rejecting during review sends the application back to the rider', async ()
 
 test('past the deadline: the sweep takes the rider offline once; re-uploading gives approval back', async () => {
   const p = await rider({ verificationStatus: 'approved', status: 'active', verifiedAt: new Date(), documents: allDocs() });
-  const { body } = await reviewDoc(p._id, 'driving_license', { status: 'rejected', reason: 'Photo blurry' });
+  const { body } = await reviewDoc(p._id, 'aadhar_card', { status: 'rejected', reason: 'Photo blurry' });
   const deadline = new Date(body.data.reuploadBy);
 
-  assert.deepEqual(await runPartnerDocumentTick({ now: new Date(deadline.getTime() - 60_000) }), { paused: 0 }, 'not yet');
-  assert.deepEqual(await runPartnerDocumentTick({ now: new Date(deadline.getTime() + 60_000) }), { paused: 1 });
-  assert.deepEqual(await runPartnerDocumentTick({ now: new Date(deadline.getTime() + 120_000) }), { paused: 0 }, 'only once');
+  assert.deepEqual(await runPartnerDocumentTick({ now: new Date(deadline.getTime() - 60_000) }), { paused: 0, released: 0 }, 'not yet');
+  assert.deepEqual(await runPartnerDocumentTick({ now: new Date(deadline.getTime() + 60_000) }), { paused: 1, released: 0 });
+  assert.deepEqual(await runPartnerDocumentTick({ now: new Date(deadline.getTime() + 120_000) }), { paused: 0, released: 0 }, 'only once');
 
   let after = await fresh(p);
   assert.equal(after.verificationStatus, 'resubmission_required');
   assert.equal(after.pausedForDocuments, true);
   assert.equal(after.status, 'inactive');
-  assert.match(after.verificationNotes, /Driving licence/);
+  assert.match(after.verificationNotes, /Aadhaar/);
   assert.equal(await PartnerNotification.countDocuments({ partnerId: p._id, type: 'document_overdue' }), 1);
 
   const duty = await srv.request('POST', '/api/partner/duty/toggle', { headers: asRider(p), body: { online: true } });
   assert.equal(duty.status, 403, 'can’t go online while paused');
 
-  assert.deepEqual(await replaceDoc(p, 'driving_license'), { restored: true, backToReview: false });
+  assert.deepEqual(await replaceDoc(p, 'aadhar_card'), { restored: true, backToReview: false });
   after = await fresh(p);
   assert.equal(after.verificationStatus, 'approved', 'keeps working while the new file is checked');
   assert.equal(after.pausedForDocuments, false);
   assert.ok(after.verifiedAt, 'original approval date kept');
-  assert.equal(after.documents.find((d) => d.type === 'driving_license').status, 'pending');
+  assert.equal(after.documents.find((d) => d.type === 'aadhar_card').status, 'pending');
   const online = await srv.request('POST', '/api/partner/duty/toggle', { headers: asRider(p), body: { online: true } });
   assert.equal(online.status, 200, JSON.stringify(online.body));
 });

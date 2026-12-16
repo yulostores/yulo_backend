@@ -4,11 +4,14 @@ import { ApiError } from '../../utils/ApiError.js';
 import { sendSuccess } from '../../utils/ApiResponse.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import { EXPO_PUSH_TOKEN } from '../../services/push.service.js';
+import { requiredDocumentTypes } from '../../config/partnerDocuments.config.js';
 
 export const getProfile = asyncHandler(async (req, res) => {
   const partner = await DeliveryPartner.findById(req.partner._id).lean();
   if (!partner) throw new ApiError(404, 'NOT_FOUND', 'Delivery partner not found');
-  sendSuccess(res, 200, 'Profile', { partner });
+  // requiredDocuments: this rider's required document types (default Aadhaar + selfie, or the
+  // admin's per-rider choice).
+  sendSuccess(res, 200, 'Profile', { partner, requiredDocuments: requiredDocumentTypes(partner) });
 });
 
 // Field list matches Notifications.jsx's toggle rows exactly (see the schema comment on
