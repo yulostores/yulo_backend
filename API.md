@@ -4111,7 +4111,13 @@ Hard delete — no other collection references `DeliveryPartner` yet. Logs `DELI
 
 #### Rider document review and food safety fee
 
-Rules (client, 2026-12-10; `server/config/partnerDocuments.config.js`): Aadhaar (`aadhar_card`), driving licence, vehicle RC and selfie (`profile_photo`) are **required**; insurance is an optional upload (never blocks, no expiry tracking).
+Rules (client, 2026-12-10 + 2026-12-16; `server/config/partnerDocuments.config.js`): by default Aadhaar (`aadhar_card`) and selfie (`profile_photo`) are **required**; driving licence, vehicle RC and insurance are optional uploads. An admin can make any document required or optional **for one rider** (`DeliveryPartner.documentRequirements`, below). A rejected optional document never blocks or pauses the rider (message only). `GET /api/admin/delivery-partners/:id` also returns `data.documentRequirements: [{ type, label, required, source: "default" | "admin", defaultRequired }]`; the rider's `GET /api/partner/onboarding/status` returns `data.requiredDocuments: [type]`.
+
+```
+PATCH /api/admin/delivery-partners/:id/document-requirements
+```
+
+`{ requirements: { <docType>: true | false | null } }` — `true` required, `false` optional, `null` back to the default; only the types sent change (unknown type or empty object → `400`). A rejected document that becomes **optional** loses its `reuploadBy`, and a rider paused for it is `approved` again (`released: true`, inbox `document_unpaused`). A rejected document that becomes **required** for an `approved` rider gets the 3-working-day `reuploadBy` and an inbox + push message. Logs `DELIVERY_PARTNER_DOCUMENT_REQUIREMENTS_UPDATED`. **Response** `200` — `data: { documentRequirements, documents, verificationStatus, released }`
 
 ```
 PATCH /api/admin/delivery-partners/:id/verify
@@ -4129,11 +4135,11 @@ PATCH /api/admin/delivery-partners/:id/documents/:docType/verify
 | --- | --- | --- |
 | `deadline` | required document, rider `approved` | Rider keeps working; `documents[].reuploadBy` = end (23:59 IST) of the 3rd working day (Mon–Sat). Past it, the sweep below takes them offline |
 | `resubmission` | required document, rider `under_review` | `verificationStatus: "resubmission_required"`, `verificationNotes: "<label>: <reason>"` |
-| `none` | insurance, or any other state | Message only |
+| `none` | a document optional for this rider, or any other state | Message only |
 
 Verifying clears the reason and deadline. Logs `DELIVERY_PARTNER_DOCUMENT_VERIFIED` / `_REJECTED`. **Response** `200` — `data: { documents, verificationStatus, status, outcome, reuploadBy }`
 
-**Overdue sweep** (`jobs/partnerDocumentScheduler.js`, every 10 min, conditional updates so safe on several instances): an `approved` rider with a required document still `rejected` past `reuploadBy` → `resubmission_required`, `pausedForDocuments: true`, `active` → `inactive` (a `busy` rider finishes the delivery), inbox + push `document_overdue`.
+**Overdue sweep** (`jobs/partnerDocumentScheduler.js`, every 10 min, conditional updates so safe on several instances): an `approved` rider with a required document still `rejected` past `reuploadBy` → `resubmission_required`, `pausedForDocuments: true`, `active` → `inactive` (a `busy` rider finishes the delivery), inbox + push `document_overdue`. The same sweep gives approval back to a `pausedForDocuments` rider with no rejected *required* document left (e.g. paused for a licence under the old rules).
 
 Rider uploads (`POST /api/partner/onboarding/documents`) reset that document to `pending` and set `documentsChangedAt`. An approved rider stays approved. Once no required document is still rejected: a `pausedForDocuments` rider is `approved` again straight away (`restored: true`, keeps working while it is checked); a `resubmission_required` application returns to `under_review` (`backToReview: true`). Changing insurance number/date no longer sends an approved rider back to review.
 

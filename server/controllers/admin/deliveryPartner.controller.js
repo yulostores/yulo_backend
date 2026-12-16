@@ -14,7 +14,7 @@ import { logActivity } from '../../services/activityLog.service.js';
 import * as payoutService from '../../services/payout.service.js';
 import * as partnerDocuments from '../../services/partnerDocuments.service.js';
 import * as riderFee from '../../services/riderFee.service.js';
-import { DOCUMENT_FIELD_TYPES } from '../../config/partnerDocuments.config.js';
+import { DOCUMENT_FIELD_TYPES, DOCUMENT_TYPES, documentRequirementList } from '../../config/partnerDocuments.config.js';
 
 const UPDATABLE_FIELDS = [
   'fullName',
@@ -71,7 +71,8 @@ export const list = asyncHandler(async (req, res) => {
 export const getOne = asyncHandler(async (req, res) => {
   const partner = await DeliveryPartner.findById(req.params.id).lean();
   if (!partner) throw new ApiError(404, 'NOT_FOUND', 'Delivery partner not found');
-  sendSuccess(res, 200, 'Delivery partner', { partner });
+  // Which documents this rider must have verified (default or the admin's per-rider choice).
+  sendSuccess(res, 200, 'Delivery partner', { partner, documentRequirements: documentRequirementList(partner) });
 });
 
 export const create = asyncHandler(async (req, res) => {
@@ -335,7 +336,7 @@ export const verify = asyncHandler(async (req, res) => {
   const { verificationStatus, action } = VERIFY_DECISION_MAP[decision];
 
   if (decision === 'approve') {
-    const current = await DeliveryPartner.findById(req.params.id).select('documents').lean();
+    const current = await DeliveryPartner.findById(req.params.id).select('documents documentRequirements').lean();
     if (!current) throw new ApiError(404, 'NOT_FOUND', 'Delivery partner not found');
     // 409 DOCUMENTS_NOT_VERIFIED with { blocking: [{ type, label, status }] }.
     partnerDocuments.assertDocumentsVerified(current);
@@ -425,6 +426,47 @@ export const verifyDocument = asyncHandler(async (req, res) => {
     status: partner.status,
     outcome,
     reuploadBy,
+  });
+});
+
+// Which documents are required for this rider. Body: { requirements: { <docType>: true | false |
+// null } } — true = required, false = optional, null = back to the default (Aadhaar + selfie
+// required, the rest optional). Only the types sent change. See
+// services/partnerDocuments.service.js#setDocumentRequirements for what it does to a rider with a
+// rejected document.
+const requirementsSchema = z.object({
+  requirements: z
+    .object(Object.fromEntries(DOCUMENT_TYPES.map((t) => [t, z.boolean().nullable().optional()])))
+    .strict()
+    .refine((r) => Object.keys(r).length > 0, { message: 'Send at least one document type' }),
+});
+
+export const setDocumentRequirements = asyncHandler(async (req, res) => {
+  const result = requirementsSchema.safeParse(req.body);
+  if (!result.success) {
+    throw new ApiError(400, 'VALIDATION_ERROR', 'Invalid document requirements', result.error.flatten());
+  }
+  if (!mongoose.isValidObjectId(req.params.id)) throw new ApiError(404, 'NOT_FOUND', 'Delivery partner not found');
+  const changes = Object.fromEntries(Object.entries(result.data.requirements).filter(([, v]) => v !== undefined));
+
+  const { partner, requirements, released } = await partnerDocuments.setDocumentRequirements({
+    partnerId: req.params.id,
+    changes,
+  });
+
+  await logActivity({
+    adminId: req.user._id,
+    action: 'DELIVERY_PARTNER_DOCUMENT_REQUIREMENTS_UPDATED',
+    targetType: 'delivery_partner',
+    targetId: partner._id,
+    metadata: { changes, released },
+  });
+
+  sendSuccess(res, 200, 'Document requirements updated', {
+    documentRequirements: requirements,
+    documents: partner.documents,
+    verificationStatus: partner.verificationStatus,
+    released,
   });
 });
 

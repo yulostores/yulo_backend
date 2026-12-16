@@ -67,6 +67,16 @@ const deliveryPartnerSchema = new mongoose.Schema(
       insuranceValidTill: { type: Date },
     },
     documents: [deliveryPartnerDocumentSchema],
+    // Admin's per-rider choice of which documents are required (true) or optional (false). Unset
+    // (null) = the default: Aadhaar and selfie required, the rest optional
+    // (config/partnerDocuments.config.js).
+    documentRequirements: {
+      aadhar_card: { type: Boolean, default: null },
+      driving_license: { type: Boolean, default: null },
+      vehicle_rc: { type: Boolean, default: null },
+      insurance_document: { type: Boolean, default: null },
+      profile_photo: { type: Boolean, default: null },
+    },
     bankDetails: {
       bankName: { type: String },
       accountHolderName: { type: String },

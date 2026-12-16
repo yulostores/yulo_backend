@@ -5,9 +5,12 @@
 import DeliveryPartner from '../models/DeliveryPartner.js';
 import {
   DOCUMENT_LABELS,
+  DOCUMENT_TYPES,
   NON_WORKING_WEEKDAYS,
-  REQUIRED_DOCUMENT_TYPES,
   REUPLOAD_WORKING_DAYS,
+  documentRequirementList,
+  isDocumentRequired,
+  requiredDocumentTypes,
 } from '../config/partnerDocuments.config.js';
 import { notifyPartner } from './partnerInbox.service.js';
 import { ApiError } from '../utils/ApiError.js';
@@ -17,7 +20,17 @@ const IST_OFFSET_MS = 330 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const labelOf = (type) => DOCUMENT_LABELS[type] ?? type;
-const isRequired = (type) => REQUIRED_DOCUMENT_TYPES.includes(type);
+// Required for this rider (per-rider admin choice, else the default).
+const isRequired = (partner, type) => isDocumentRequired(partner, type);
+// Rejected required documents of this rider that carry a re-upload deadline.
+const lateRequired = (partner, now = null) =>
+  (partner.documents ?? []).filter(
+    (d) =>
+      isRequired(partner, d.type) &&
+      d.status === 'rejected' &&
+      d.reuploadBy &&
+      (now === null || new Date(d.reuploadBy) <= now)
+  );
 
 export const prettyDeadline = (d) =>
   new Date(d).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' });
@@ -40,11 +53,11 @@ export const reuploadDeadline = (from = new Date(), workingDays = REUPLOAD_WORKI
 
 /**
  * The required documents standing in the way of approval: missing, still pending, or rejected.
- * Empty when the account can be approved. Insurance is optional and never blocks.
+ * Empty when the account can be approved. Optional documents (per rider) never block.
  */
 export const blockingDocuments = (partner) => {
   const blocking = [];
-  for (const type of REQUIRED_DOCUMENT_TYPES) {
+  for (const type of requiredDocumentTypes(partner)) {
     const doc = (partner.documents ?? []).find((d) => d.type === type);
     if (!doc) blocking.push({ type, label: labelOf(type), status: 'missing' });
     else if (doc.status !== 'verified') blocking.push({ type, label: labelOf(type), status: doc.status ?? 'pending' });
@@ -72,7 +85,7 @@ export const assertDocumentsVerified = (partner) => {
  *                  new one within 3 working days (`reuploadBy`), or go offline (pauseOverdue);
  *   'resubmission' a required document of an account still under review: it goes back to the
  *                  rider (resubmission_required);
- *   'none'         an optional document (insurance), or an account in any other state.
+ *   'none'         a document that is optional for this rider, or an account in any other state.
  * `adminId` is null for a system decision.
  */
 export const reviewDocument = async ({ partnerId, docType, status, reason = null, adminId = null, now = new Date() }) => {
@@ -92,7 +105,7 @@ export const reviewDocument = async ({ partnerId, docType, status, reason = null
   doc.reuploadBy = null;
 
   let outcome = 'none';
-  if (status === 'rejected' && isRequired(docType)) {
+  if (status === 'rejected' && isRequired(partner, docType)) {
     if (partner.verificationStatus === 'approved') {
       outcome = 'deadline';
       doc.reuploadBy = reuploadDeadline(now);
@@ -131,7 +144,7 @@ export const reviewDocument = async ({ partnerId, docType, status, reason = null
  */
 export const applyRiderUpload = (partner, replaced, now = new Date()) => {
   partner.documentsChangedAt = now;
-  const stillRejected = partner.documents.some((d) => isRequired(d.type) && d.status === 'rejected');
+  const stillRejected = partner.documents.some((d) => isRequired(partner, d.type) && d.status === 'rejected');
   if (stillRejected) return { restored: false, backToReview: false };
 
   if (partner.pausedForDocuments && partner.verificationStatus === 'resubmission_required') {
@@ -148,22 +161,27 @@ export const applyRiderUpload = (partner, replaced, now = new Date()) => {
   return { restored: false, backToReview: false };
 };
 
+// Which documents are required differs per rider, so the database query matches any rejected
+// document with a deadline and the rider's own rules are applied in code (lateRequired).
 const overdueMatch = (now) => ({
-  $elemMatch: { type: { $in: REQUIRED_DOCUMENT_TYPES }, status: 'rejected', reuploadBy: { $ne: null, $lte: now } },
+  $elemMatch: { status: 'rejected', reuploadBy: { $ne: null, $lte: now } },
 });
 
 /**
- * Takes offline every approved rider whose re-upload deadline has passed: the account becomes
- * resubmission_required (pausedForDocuments), an 'active' rider goes 'inactive' (a 'busy' one
- * finishes the delivery first; no new orders reach them), and the rider is told why. Each rider
- * is claimed with a conditional update, so two server instances never pause or message twice.
+ * Takes offline every approved rider whose re-upload deadline for a required document has
+ * passed: the account becomes resubmission_required (pausedForDocuments), an 'active' rider goes
+ * 'inactive' (a 'busy' one finishes the delivery first; no new orders reach them), and the rider
+ * is told why. Each rider is claimed with a conditional update, so two server instances never
+ * pause or message twice. A rejected document that is optional for the rider never pauses them.
  */
 export const pauseOverdue = async (now = new Date()) => {
   const candidates = await DeliveryPartner.find({ verificationStatus: 'approved', documents: overdueMatch(now) })
-    .select('_id')
+    .select('_id documents documentRequirements')
     .lean();
   let paused = 0;
-  for (const { _id } of candidates) {
+  for (const candidate of candidates) {
+    const { _id } = candidate;
+    if (!lateRequired(candidate, now).length) continue;
     try {
       const rider = await DeliveryPartner.findOneAndUpdate(
         { _id, verificationStatus: 'approved', documents: overdueMatch(now) },
@@ -171,7 +189,7 @@ export const pauseOverdue = async (now = new Date()) => {
         { new: true }
       );
       if (!rider) continue;
-      const late = rider.documents.filter((d) => isRequired(d.type) && d.status === 'rejected').map((d) => labelOf(d.type));
+      const late = lateRequired(rider).map((d) => labelOf(d.type));
       rider.verificationNotes = `Re-upload deadline passed: ${late.join(', ')}`;
       if (rider.status === 'active') rider.status = 'inactive';
       await rider.save();
@@ -189,22 +207,105 @@ export const pauseOverdue = async (now = new Date()) => {
   return { paused };
 };
 
-const QUEUE_FIELDS = 'fullName phone verificationStatus status pausedForDocuments documents documentsChangedAt updatedAt';
+/**
+ * Gives approval back to riders who were taken offline for a missed deadline but no longer have
+ * a rejected required document, because an admin made that document optional for them (or the
+ * default changed). Runs with the overdue sweep and after an admin changes a rider's rules.
+ */
+export const releaseUnblocked = async ({ partnerId = null } = {}) => {
+  const filter = { verificationStatus: 'resubmission_required', pausedForDocuments: true };
+  if (partnerId) filter._id = partnerId;
+  const candidates = await DeliveryPartner.find(filter).select('_id documents documentRequirements').lean();
+  let released = 0;
+  for (const candidate of candidates) {
+    const blocked = (candidate.documents ?? []).some((d) => isRequired(candidate, d.type) && d.status === 'rejected');
+    if (blocked) continue;
+    const rider = await DeliveryPartner.findOneAndUpdate(
+      { _id: candidate._id, verificationStatus: 'resubmission_required', pausedForDocuments: true },
+      { $set: { verificationStatus: 'approved', pausedForDocuments: false, verificationNotes: null } },
+      { new: true }
+    );
+    if (!rider) continue;
+    released += 1;
+    await notifyPartner(rider._id, {
+      category: 'account',
+      type: 'document_unpaused',
+      title: 'You can go online again',
+      body: 'The document you were asked to replace is no longer required. You can take orders again.',
+    });
+  }
+  return { released };
+};
+
+/**
+ * Admin sets which documents are required for one rider. `changes` maps a document type to true
+ * (required), false (optional) or null (back to the default). What follows for this rider:
+ *   - a rejected document that becomes optional loses its re-upload deadline, and a rider who
+ *     was taken offline for it gets their approval back;
+ *   - a rejected document that becomes required for an approved rider gets the usual 3 working
+ *     day deadline, and the rider is told.
+ * An account still under review simply can't be approved until every required document is
+ * verified (blockingDocuments).
+ */
+export const setDocumentRequirements = async ({ partnerId, changes, now = new Date() }) => {
+  const partner = await DeliveryPartner.findById(partnerId);
+  if (!partner) throw new ApiError(404, 'NOT_FOUND', 'Delivery partner not found');
+
+  const before = Object.fromEntries(DOCUMENT_TYPES.map((t) => [t, isRequired(partner, t)]));
+  for (const [type, value] of Object.entries(changes)) {
+    partner.set(`documentRequirements.${type}`, value);
+  }
+
+  const nowRequired = [];
+  for (const doc of partner.documents) {
+    const required = isRequired(partner, doc.type);
+    if (doc.status !== 'rejected' || required === before[doc.type]) continue;
+    if (!required) {
+      doc.reuploadBy = null;
+    } else if (partner.verificationStatus === 'approved' && !doc.reuploadBy) {
+      doc.reuploadBy = reuploadDeadline(now);
+      nowRequired.push(doc);
+    }
+  }
+  await partner.save();
+
+  for (const doc of nowRequired) {
+    await notifyPartner(partner._id, {
+      category: 'account',
+      type: 'document_rejected',
+      title: `${labelOf(doc.type)} needed`,
+      body: `Your ${labelOf(doc.type)} is now required and the one we have was rejected${
+        doc.rejectionReason ? ` (${doc.rejectionReason})` : ''
+      }. Upload a new one from Profile > Documents by ${prettyDeadline(doc.reuploadBy)} to keep taking orders.`,
+      data: { docType: doc.type, reuploadBy: doc.reuploadBy.toISOString() },
+    });
+  }
+  const { released } = await releaseUnblocked({ partnerId: partner._id });
+
+  const fresh = released ? await DeliveryPartner.findById(partner._id) : partner;
+  return { partner: fresh, requirements: documentRequirementList(fresh), released: released > 0 };
+};
+
+const QUEUE_FIELDS =
+  'fullName phone verificationStatus status pausedForDocuments documents documentRequirements documentsChangedAt updatedAt';
 const QUEUE_LIMIT = 200;
+// Narrowed in code to documents that are required for the rider (lateRequired).
 const waitingFilter = () => ({
   verificationStatus: { $in: ['approved', 'resubmission_required'] },
-  documents: { $elemMatch: { type: { $in: REQUIRED_DOCUMENT_TYPES }, status: 'rejected', reuploadBy: { $ne: null } } },
+  documents: { $elemMatch: { status: 'rejected', reuploadBy: { $ne: null } } },
 });
+const findWaiting = async (fields) =>
+  (await DeliveryPartner.find(waitingFilter()).select(fields).lean()).filter((p) => lateRequired(p).length);
 
 /** Counts for the admin's badge and riders list. */
 export const reviewSummary = async () => {
-  const [toCheck, rejected, attention, waitingReupload] = await Promise.all([
+  const [toCheck, rejected, attention, waiting] = await Promise.all([
     DeliveryPartner.countDocuments({ 'documents.status': 'pending' }),
     DeliveryPartner.countDocuments({ 'documents.status': 'rejected' }),
     DeliveryPartner.countDocuments({ 'documents.status': { $in: ['pending', 'rejected'] } }),
-    DeliveryPartner.countDocuments(waitingFilter()),
+    findWaiting('_id documents documentRequirements'),
   ]);
-  return { toCheck, rejected, attention, waitingReupload };
+  return { toCheck, rejected, attention, waitingReupload: waiting.length };
 };
 
 /**
@@ -219,7 +320,7 @@ export const reviewQueue = async (now = new Date()) => {
       .sort({ documentsChangedAt: -1, updatedAt: -1 })
       .limit(QUEUE_LIMIT)
       .lean(),
-    DeliveryPartner.find(waitingFilter()).select(QUEUE_FIELDS).limit(QUEUE_LIMIT).lean(),
+    findWaiting(QUEUE_FIELDS),
   ]);
   const toCheck = toCheckRows.map((p) => ({
     ...p,
@@ -229,7 +330,7 @@ export const reviewQueue = async (now = new Date()) => {
   }));
   const waiting = waitingRows
     .map((p) => {
-      const rejected = p.documents.filter((d) => isRequired(d.type) && d.status === 'rejected' && d.reuploadBy);
+      const rejected = lateRequired(p);
       const reuploadBy = rejected.map((d) => new Date(d.reuploadBy)).sort((a, b) => a - b)[0];
       return {
         ...p,
@@ -238,6 +339,7 @@ export const reviewQueue = async (now = new Date()) => {
         overdue: reuploadBy <= now,
       };
     })
-    .sort((a, b) => a.reuploadBy - b.reuploadBy);
+    .sort((a, b) => a.reuploadBy - b.reuploadBy)
+    .slice(0, QUEUE_LIMIT);
   return { toCheck, waiting };
 };

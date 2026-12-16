@@ -21,6 +21,7 @@ import {
   documentReviewQueue,
   documentReviewSummary,
   recordSecurityFee,
+  setDocumentRequirements,
 } from '../../controllers/admin/deliveryPartner.controller.js';
 
 const router = Router();
@@ -50,6 +51,7 @@ router.patch('/:id', update);
 router.delete('/:id', remove);
 router.patch('/:id/verify', verify);
 router.patch('/:id/documents/:docType/verify', verifyDocument);
+router.patch('/:id/document-requirements', setDocumentRequirements);
 router.post('/:id/security-fee', recordSecurityFee);
 router.get('/:id/orders', getOrders);
 router.get('/:id/payouts', getPayouts);

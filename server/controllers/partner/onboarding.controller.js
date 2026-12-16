@@ -4,7 +4,7 @@ import * as uploadService from '../../services/upload.service.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { sendSuccess } from '../../utils/ApiResponse.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
-import { DOCUMENT_FIELD_TYPES, REQUIRED_DOCUMENT_TYPES } from '../../config/partnerDocuments.config.js';
+import { DOCUMENT_FIELD_TYPES, requiredDocumentTypes } from '../../config/partnerDocuments.config.js';
 import { applyRiderUpload } from '../../services/partnerDocuments.service.js';
 
 // NOTE on activityLog.service.js: intentionally not used anywhere in this file. Its
@@ -267,7 +267,7 @@ export const submitForReview = asyncHandler(async (req, res) => {
   if (!partner.fullName) missing.push('fullName');
   if (!partner.phone) missing.push('phone');
   const presentDocTypes = new Set((partner.documents || []).map((d) => d.type));
-  for (const type of REQUIRED_DOCUMENT_TYPES) {
+  for (const type of requiredDocumentTypes(partner)) {
     if (!presentDocTypes.has(type)) missing.push(`document:${type}`);
   }
   if (!partner.bankDetails?.accountNumber) missing.push('bankDetails.accountNumber');
@@ -303,5 +303,7 @@ export const getStatus = asyncHandler(async (req, res) => {
     verificationStatus: partner.verificationStatus,
     verificationNotes: partner.verificationNotes ?? null,
     documents: partner.documents,
+    // This rider's required document types (default Aadhaar + selfie, or the admin's choice).
+    requiredDocuments: requiredDocumentTypes(partner),
   });
 });
