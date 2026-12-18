@@ -97,13 +97,19 @@ const schema = z.object({
   MESSAGECENTRAL_KEY: z.string().optional(),
   MESSAGECENTRAL_EMAIL: z.string().email().optional(),
   MESSAGECENTRAL_BASE_URL: z.string().url().default('https://cpaas.messagecentral.com'),
+  // 2Factor.in (services/twoFactor.service.js). The key is a secret: it travels in the URL path.
+  TWOFACTOR_API_KEY: z.string().trim().min(1).optional(),
+  // Optional OTP template name as approved in the 2Factor/DLT panel; unset → 2Factor's default.
+  TWOFACTOR_OTP_TEMPLATE: z.string().trim().min(1).optional(),
+  TWOFACTOR_BASE_URL: z.string().url().default('https://2factor.in'),
   // 'mock'          — generate the code locally and log/echo it (dev default).
-  // 'messagecentral'— generate and deliver via MessageCentral (real SMS, costs credits).
+  // '2factor'       — generate and deliver via 2Factor.in (real SMS, costs credits). Production.
+  // 'messagecentral'— generate and deliver via MessageCentral (previous provider, kept).
   // 'bypass'        — TEMPORARY. No provider call at all: any 6-digit code verifies a
   //                   number that has requested one. In place while the MessageCentral
-  //                   balance is exhausted; revert by setting 'messagecentral' again.
+  //                   balance was exhausted; turn off by setting '2factor'.
   //                   Nothing else has to change — see services/otp.service.js.
-  SMS_PROVIDER: z.enum(['mock', 'messagecentral', 'bypass']).default('mock'),
+  SMS_PROVIDER: z.enum(['mock', '2factor', 'messagecentral', 'bypass']).default('mock'),
   // Coupon-expiry reminder SMS (DLT transactional templates) — services/sms/templateSender.js.
   // 'mock' records and logs (phone masked) and sends nothing; 'messagecentral' is not built yet
   // (see the TODO there). Until a real provider exists, production runs no reminders at all, so

@@ -7,7 +7,7 @@ import {
   logout,
 } from '../../controllers/partner/auth.controller.js';
 import { authenticatePartner } from '../../middleware/authenticatePartner.js';
-import { authLimiter } from '../../middleware/rateLimiter.js';
+import { partnerOtpLimiter } from '../../middleware/rateLimiter.js';
 import { validate } from '../../middleware/validate.js';
 
 const router = Router();
@@ -21,8 +21,8 @@ const verifyOtpSchema = z.object({
   otp: z.string().length(6, 'Enter the 6-digit code'),
 });
 
-router.post('/request-otp', authLimiter, validate(requestOtpSchema), requestOtpHandler);
-router.post('/verify-otp', authLimiter, validate(verifyOtpSchema), verifyOtpHandler);
+router.post('/request-otp', partnerOtpLimiter, validate(requestOtpSchema), requestOtpHandler);
+router.post('/verify-otp', partnerOtpLimiter, validate(verifyOtpSchema), verifyOtpHandler);
 router.post('/refresh', refresh);
 router.post('/logout', authenticatePartner, logout);
 

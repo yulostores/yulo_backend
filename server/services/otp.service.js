@@ -6,6 +6,7 @@ import logger from '../utils/logger.js';
 import { maskPhone } from '../utils/maskPhone.js';
 import { ApiError } from '../utils/ApiError.js';
 import * as messageCentralService from './messageCentral.service.js';
+import * as twoFactorService from './twoFactor.service.js';
 
 // The Redis client every OTP read/write goes through. Tests swap in an in-memory stand-in
 // (test-utils/fakeRedis.mjs), since the test environment has no Redis; nothing else may.
@@ -78,14 +79,14 @@ const generateSixDigitCode = () => String(crypto.randomInt(0, 1_000_000)).padSta
 // provider entirely and accepts any six-digit code for a number that has requested one.
 // Everything else about the flow is unchanged (a code must still be requested first, it
 // still expires after five minutes, the rate limits still apply), so the app exercises the
-// real login path. Revert by setting SMS_PROVIDER=messagecentral — no code change needed.
+// real login path. Turn off by setting SMS_PROVIDER=2factor — no code change needed.
 const isBypass = env.SMS_PROVIDER === 'bypass';
 
 if (isBypass) {
   logger.warn(
     'SMS_PROVIDER=bypass — OTP verification is DISABLED. No SMS is sent and any 6-digit ' +
       'code will sign in a customer, delivery partner or restaurant staff member. Set ' +
-      'SMS_PROVIDER=messagecentral to restore real OTP.'
+      'SMS_PROVIDER=2factor to restore real OTP.'
   );
 }
 
@@ -139,6 +140,18 @@ export const requestOtp = async (phone, { scope = null, send = true } = {}) => {
     // The app surfaces this so the customer is told the code is not coming, instead of
     // waiting out the resend timer for an SMS that will never arrive.
     return { phone, otpBypass: true };
+  }
+
+  if (env.SMS_PROVIDER === '2factor') {
+    const twoFactorSessionId = await twoFactorService.sendSms(phone);
+    await redis.set(
+      otpKey(phone, scope),
+      JSON.stringify({ twoFactorSessionId, attempts: 0 }),
+      'EX',
+      OTP_TTL_SECONDS
+    );
+    logger.info({ phone: maskPhone(phone) }, 'OTP SMS sent via 2Factor');
+    return { phone };
   }
 
   if (env.SMS_PROVIDER === 'messagecentral') {
@@ -199,6 +212,14 @@ export const verifyOtp = async (phone, code, { scope = null } = {}) => {
     // to check against, so the only safe answer is to make them request a real code.
     await discard();
     throw expiredError('That code is no longer valid. Please request a new one.');
+  } else if (entry.twoFactorSessionId) {
+    try {
+      valid = await twoFactorService.validateSms(entry.twoFactorSessionId, code);
+    } catch (err) {
+      // 2Factor says the session is expired or unknown: nothing left to guess against.
+      if (err instanceof ApiError && err.code === 'OTP_EXPIRED') await discard();
+      throw err;
+    }
   } else if (entry.verificationId) {
     valid = await messageCentralService.validateSms(entry.verificationId, code);
   } else {
