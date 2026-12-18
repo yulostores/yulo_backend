@@ -364,9 +364,9 @@ POST /api/auth/customer/otp/send
 }
 ```
 
-Outside production (`NODE_ENV !== 'production'`), `data` also includes a `devOtp` field with the generated code, since no real SMS is sent in that mode. In production this field is always absent — the OTP is delivered via SMS through MessageCentral.
+Outside production (`NODE_ENV !== 'production'`), `data` also includes a `devOtp` field with the generated code, since no real SMS is sent in that mode. In production this field is always absent — the OTP is delivered via SMS through 2Factor.in (`SMS_PROVIDER=2factor`).
 
-When the server runs with `SMS_PROVIDER=bypass` (currently the case — the MessageCentral balance is exhausted), `data` includes `"otpBypass": true` instead. No SMS is sent and `POST /api/auth/customer/otp/verify` accepts **any** 6-digit code for a number that has requested one; everything else (the 5-minute expiry, the send rate limit) behaves normally. Clients should use the flag to tell the customer no code is coming rather than showing a resend timer for an SMS that will never arrive.
+When the server runs with `SMS_PROVIDER=bypass` (testing only — never in production), `data` includes `"otpBypass": true` instead. No SMS is sent and `POST /api/auth/customer/otp/verify` accepts **any** 6-digit code for a number that has requested one; everything else (the 5-minute expiry, the send rate limit) behaves normally. Clients should use the flag to tell the customer no code is coming rather than showing a resend timer for an SMS that will never arrive.
 
 Failures to reach the provider return `503` with `SMS_PROVIDER_UNAVAILABLE` (network/timeout — the call is capped at 10s), `SMS_QUOTA_EXHAUSTED` (the provider rejected it for balance/quota reasons) or `SMS_PROVIDER_ERROR` (anything else).
 
