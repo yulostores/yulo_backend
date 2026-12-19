@@ -69,7 +69,7 @@ export const list = asyncHandler(async (req, res) => {
 });
 
 export const getOne = asyncHandler(async (req, res) => {
-  const partner = await DeliveryPartner.findById(req.params.id).lean();
+  const partner = await DeliveryPartner.findById(req.params.id).populate('securityFee.waivedBy', 'name').lean();
   if (!partner) throw new ApiError(404, 'NOT_FOUND', 'Delivery partner not found');
   // Which documents this rider must have verified (default or the admin's per-rider choice).
   sendSuccess(res, 200, 'Delivery partner', { partner, documentRequirements: documentRequirementList(partner) });
@@ -493,6 +493,26 @@ export const recordSecurityFee = asyncHandler(async (req, res) => {
   });
   sendSuccess(res, 200, 'Food safety fee recorded', { securityFee: partner.securityFee });
 });
+
+// POST / DELETE /:id/security-fee/waiver — let a trusted rider work without paying, and undo it.
+const waiverHandler = (change, action, message) =>
+  asyncHandler(async (req, res) => {
+    if (!mongoose.isValidObjectId(req.params.id)) throw new ApiError(404, 'NOT_FOUND', 'Delivery partner not found');
+    const partner = await change(req);
+    await logActivity({ adminId: req.user._id, action, targetType: 'delivery_partner', targetId: partner._id });
+    sendSuccess(res, 200, message, { securityFee: partner.securityFee });
+  });
+
+export const waiveSecurityFee = waiverHandler(
+  (req) => riderFee.waive({ partnerId: req.params.id, adminId: req.user._id }),
+  'DELIVERY_PARTNER_SECURITY_FEE_WAIVED',
+  'Food safety fee waived'
+);
+export const undoSecurityFeeWaiver = waiverHandler(
+  (req) => riderFee.undoWaiver(req.params.id),
+  'DELIVERY_PARTNER_SECURITY_FEE_WAIVER_UNDONE',
+  'Food safety fee due again'
+);
 
 // The "Documents to check" page and the counts behind its badge.
 export const documentReviewQueue = asyncHandler(async (req, res) => {

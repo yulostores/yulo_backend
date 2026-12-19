@@ -8,6 +8,9 @@
 //     back-ups for a page closed too early;
 //   - offline: cash / UPI / bank transfer that an admin records.
 // A payment for a fee already paid is recorded as a stray payment to refund.
+//
+// An admin can also waive the fee for a trusted rider (client, 2026-12-20): status 'waived', never
+// 'paid', so the money reports (which count 'paid' only) don't show income that never came in.
 
 import crypto from 'crypto';
 import DeliveryPartner from '../models/DeliveryPartner.js';
@@ -29,11 +32,14 @@ const sameHex = (a, b) => {
 
 const rupees = (paise) => `₹${(paise / 100).toLocaleString('en-IN')}`;
 
-/** What the app and admin see. */
+/** Fee statuses that let a rider work. */
+export const FEE_CLEARED = ['paid', 'waived'];
+
+/** What the app sees. A waived fee is not required, so every app version lets the rider work. */
 export const feeView = (partner) => {
   const fee = partner?.securityFee ?? {};
   return {
-    required: isRiderFeeRequired(),
+    required: isRiderFeeRequired() && fee.status !== 'waived',
     amountPaise: fee.status === 'paid' && fee.amountPaise ? fee.amountPaise : RIDER_FEE_PAISE,
     status: fee.status ?? 'unpaid',
     paidAt: fee.paidAt ?? null,
@@ -42,7 +48,7 @@ export const feeView = (partner) => {
 };
 
 /** True when this rider may not go online / get orders for want of the fee. */
-export const feeBlocks = (partner) => isRiderFeeRequired() && partner?.securityFee?.status !== 'paid';
+export const feeBlocks = (partner) => isRiderFeeRequired() && !FEE_CLEARED.includes(partner?.securityFee?.status);
 
 const byOrder = (razorpayOrderId) => ({ 'securityFee.razorpayOrderIds': razorpayOrderId });
 
@@ -51,6 +57,7 @@ export const openCheckout = async (partnerId, baseUrl) => {
   const partner = await DeliveryPartner.findById(partnerId).select('securityFee').lean();
   if (!partner) throw new ApiError(404, 'NOT_FOUND', 'Delivery partner not found');
   if (partner.securityFee?.status === 'paid') throw new ApiError(409, 'ALREADY_PAID', 'The food safety fee is already paid');
+  if (partner.securityFee?.status === 'waived') throw new ApiError(409, 'FEE_WAIVED', 'You don’t need to pay the food safety fee');
 
   const order = await createRazorpayOrder({
     amountPaise: RIDER_FEE_PAISE,
@@ -206,5 +213,56 @@ export const recordOffline = async ({ partnerId, method, reference = null, note 
     throw new ApiError(409, 'ALREADY_PAID', 'The food safety fee is already paid');
   }
   await notifyPaid(updated);
+  return updated;
+};
+
+/** An admin lets this rider work without paying the fee. */
+export const waive = async ({ partnerId, adminId }) => {
+  // Settles a checkout the rider has already paid but that isn't confirmed yet, so their money is
+  // recorded as paid instead of being hidden behind a waiver.
+  await statusFor(partnerId);
+  const updated = await DeliveryPartner.findOneAndUpdate(
+    { _id: partnerId, 'securityFee.status': { $nin: FEE_CLEARED } },
+    { $set: { 'securityFee.status': 'waived', 'securityFee.waivedBy': adminId, 'securityFee.waivedAt': new Date() } },
+    { new: true }
+  ).lean();
+  if (!updated) {
+    const { status } = await statusFor(partnerId);
+    throw status === 'paid'
+      ? new ApiError(409, 'ALREADY_PAID', 'The food safety fee is already paid')
+      : new ApiError(409, 'ALREADY_WAIVED', 'The food safety fee is already waived');
+  }
+  await notifyPartner(partnerId, {
+    category: 'account',
+    type: 'security_fee_waived',
+    title: 'No food safety fee to pay',
+    body: 'Yulo has waived your food safety fee. You can go online and take orders.',
+  });
+  return updated;
+};
+
+/**
+ * Undoes a waiver: the fee is due again. An online rider goes offline (they would get no orders);
+ * one on a delivery finishes it first and then gets no new ones.
+ */
+export const undoWaiver = async (partnerId) => {
+  const updated = await DeliveryPartner.findOneAndUpdate(
+    { _id: partnerId, 'securityFee.status': 'waived' },
+    { $set: { 'securityFee.status': 'unpaid' } },
+    { new: true }
+  ).lean();
+  if (!updated) {
+    if (!(await DeliveryPartner.exists({ _id: partnerId }))) throw new ApiError(404, 'NOT_FOUND', 'Delivery partner not found');
+    throw new ApiError(409, 'NOT_WAIVED', 'The food safety fee is not waived');
+  }
+  if (feeBlocks(updated)) {
+    await DeliveryPartner.updateOne({ _id: partnerId, status: 'active' }, { $set: { status: 'inactive' } });
+    await notifyPartner(partnerId, {
+      category: 'account',
+      type: 'security_fee_due',
+      title: 'Food safety fee due',
+      body: `Please pay the ${rupees(RIDER_FEE_PAISE)} food safety fee in the app to go online and take orders.`,
+    });
+  }
   return updated;
 };

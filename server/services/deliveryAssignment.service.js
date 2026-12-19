@@ -8,6 +8,7 @@ import { maxConcurrentOrdersPerPartner, offerWindowSeconds } from '../config/fin
 import { getActiveSettings } from './financeSettings.service.js';
 import { toPaise, toRupees } from '../utils/money.js';
 import { computeRiderPay } from './settlementMath.service.js';
+import { FEE_CLEARED } from './riderFee.service.js';
 import { PARTNER_PICKUP_SEARCH_RADIUS_KM } from '../config/delivery.config.js';
 import { getIO } from '../socket.js';
 import { notifyService } from './notify.service.js';
@@ -54,11 +55,12 @@ const formatAddress = (addr) => formatPostalAddress(addr ?? {}) || null;
 // still strictly 'searching', never once it's relaxed to 'fallback_any_partner') — restricts
 // candidates to that fleetType up front. Omitted entirely, behavior is byte-for-byte what it
 // was before veg-fleet existed: every active/approved partner is eligible, exactly as today.
-// Riders who haven't paid the food safety fee get no orders (services/riderFee.service.js) —
+// Riders who haven't paid the food safety fee, or had it waived, get no orders (services/riderFee.service.js) —
 // also covers anyone who was already online when the rule came in.
-const feePaidFilter = () => (isRiderFeeRequired() ? { 'securityFee.status': 'paid' } : {});
+const feePaidFilter = () => (isRiderFeeRequired() ? { 'securityFee.status': { $in: FEE_CLEARED } } : {});
 
-const rankCandidates = async (restaurant, { requireFleetType } = {}) => {
+// Exported for the tests.
+export const rankCandidates = async (restaurant, { requireFleetType } = {}) => {
   const baseFilter = { status: 'active', verificationStatus: 'approved', ...feePaidFilter() };
   if (requireFleetType) baseFilter.fleetType = requireFleetType;
 

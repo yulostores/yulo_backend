@@ -25,6 +25,7 @@ const { __setRiderFeeRequiredForTests } = await import('../config/partnerDocumen
 const { default: User } = await import('../models/User.js');
 const { default: DeliveryPartner } = await import('../models/DeliveryPartner.js');
 const { default: PartnerNotification } = await import('../models/PartnerNotification.js');
+const { default: AdminActivityLog } = await import('../models/AdminActivityLog.js');
 const { default: StrayPayment } = await import('../models/StrayPayment.js');
 const docs = await import('../services/partnerDocuments.service.js');
 const { runPartnerDocumentTick } = await import('../jobs/partnerDocumentScheduler.js');
@@ -439,4 +440,84 @@ test('fee: admin records a cash/UPI payment; can’t record it twice', async () 
   assert.equal(await PartnerNotification.countDocuments({ partnerId: p._id, type: 'security_fee_paid' }), 1);
   res = await srv.request('POST', url, { headers: asAdmin(), body: { method: 'cash' } });
   assert.equal(res.status, 409);
+});
+
+test('fee: an admin waives it — the rider can work, nothing counts as paid, and it can be undone', async () => {
+  __setRiderFeeRequiredForTests(true);
+  const p = await rider({ verificationStatus: 'approved', status: 'inactive', documents: allDocs() });
+  const url = `/api/admin/delivery-partners/${p._id}/security-fee/waiver`;
+  const code = (res) => res.body.code ?? res.body.error?.code ?? res.body.errorCode;
+  const goOnline = () => srv.request('POST', '/api/partner/duty/toggle', { headers: asRider(p), body: { online: true } });
+
+  assert.ok([401, 403].includes((await srv.request('POST', url, { headers: asRider(p) })).status), 'riders can’t waive their own fee');
+  assert.equal((await fresh(p)).securityFee.status, 'unpaid');
+
+  let res = await srv.request('POST', url, { headers: asAdmin() });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  let fee = (await fresh(p)).securityFee;
+  assert.equal(fee.status, 'waived');
+  assert.equal(String(fee.waivedBy), String(admin._id));
+  assert.ok(fee.waivedAt);
+  assert.equal(fee.amountPaise, null);
+  assert.equal(fee.paidAt, null);
+  assert.equal(await DeliveryPartner.countDocuments({ 'securityFee.status': 'paid' }), 0, 'money reports count paid only');
+  assert.equal(await AdminActivityLog.countDocuments({ action: 'DELIVERY_PARTNER_SECURITY_FEE_WAIVED', adminId: admin._id }), 1);
+  assert.equal(await PartnerNotification.countDocuments({ partnerId: p._id, type: 'security_fee_waived' }), 1);
+
+  res = await srv.request('GET', `/api/admin/delivery-partners/${p._id}`, { headers: asAdmin() });
+  assert.equal(res.body.data.partner.securityFee.waivedBy.name, 'Admin');
+  res = await srv.request('GET', '/api/partner/security-fee', { headers: asRider(p) });
+  assert.equal(res.body.data.required, false, 'older app versions only look at `required` and "paid"');
+  assert.equal(res.body.data.status, 'waived');
+  res = await srv.request('POST', '/api/partner/security-fee/checkout', { headers: asRider(p) });
+  assert.equal(code(res), 'FEE_WAIVED');
+  res = await srv.request('POST', url, { headers: asAdmin() });
+  assert.equal(code(res), 'ALREADY_WAIVED');
+  assert.equal((await goOnline()).status, 200);
+  assert.equal((await fresh(p)).status, 'active');
+
+  res = await srv.request('DELETE', url, { headers: asAdmin() });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  const after = await fresh(p);
+  assert.equal(after.securityFee.status, 'unpaid');
+  assert.equal(after.status, 'inactive', 'taken offline');
+  assert.equal(code(await goOnline()), 'SECURITY_FEE_UNPAID');
+  res = await srv.request('DELETE', url, { headers: asAdmin() });
+  assert.equal(code(res), 'NOT_WAIVED');
+});
+
+test('fee: undoing a waiver leaves a rider on a delivery busy', async () => {
+  __setRiderFeeRequiredForTests(true);
+  const p = await rider({ verificationStatus: 'approved', status: 'busy', securityFee: { status: 'waived' } });
+  const res = await srv.request('DELETE', `/api/admin/delivery-partners/${p._id}/security-fee/waiver`, { headers: asAdmin() });
+  assert.equal(res.status, 200);
+  assert.equal((await fresh(p)).status, 'busy');
+});
+
+test('fee: a payment already made wins over a waiver', async () => {
+  const p = await rider({ verificationStatus: 'approved' });
+  await payFor(p); // paid at Razorpay, not confirmed here yet
+  const url = `/api/admin/delivery-partners/${p._id}/security-fee/waiver`;
+  const res = await srv.request('POST', url, { headers: asAdmin() });
+  assert.equal(res.status, 409);
+  const fee = (await fresh(p)).securityFee;
+  assert.equal(fee.status, 'paid');
+  assert.equal(fee.method, 'online');
+  assert.equal((await srv.request('DELETE', url, { headers: asAdmin() })).status, 409, 'a paid fee can’t be un-waived');
+  const missing = await srv.request('POST', '/api/admin/delivery-partners/0123456789abcdef01234567/security-fee/waiver', { headers: asAdmin() });
+  assert.equal(missing.status, 404);
+});
+
+test('fee: the dispatcher offers orders to paid and waived riders only', async () => {
+  __setRiderFeeRequiredForTests(true);
+  const { feeBlocks, FEE_CLEARED } = await import('../services/riderFee.service.js');
+  const on = { verificationStatus: 'approved', status: 'active' };
+  const paid = await rider({ ...on, securityFee: { status: 'paid' } });
+  const waived = await rider({ ...on, securityFee: { status: 'waived' } });
+  const unpaid = await rider(on);
+  assert.deepEqual([paid, waived, unpaid].map(feeBlocks), [false, false, true]);
+  const { rankCandidates } = await import('../services/deliveryAssignment.service.js');
+  const found = (await rankCandidates(null)).map((r) => String(r._id)).sort();
+  assert.deepEqual(found, [paid, waived].map((r) => String(r._id)).sort());
+  assert.deepEqual(FEE_CLEARED, ['paid', 'waived']);
 });
