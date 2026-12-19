@@ -21,6 +21,8 @@ import {
   documentReviewQueue,
   documentReviewSummary,
   recordSecurityFee,
+  waiveSecurityFee,
+  undoSecurityFeeWaiver,
   setDocumentRequirements,
 } from '../../controllers/admin/deliveryPartner.controller.js';
 
@@ -53,6 +55,8 @@ router.patch('/:id/verify', verify);
 router.patch('/:id/documents/:docType/verify', verifyDocument);
 router.patch('/:id/document-requirements', setDocumentRequirements);
 router.post('/:id/security-fee', recordSecurityFee);
+router.post('/:id/security-fee/waiver', waiveSecurityFee);
+router.delete('/:id/security-fee/waiver', undoSecurityFeeWaiver);
 router.get('/:id/orders', getOrders);
 router.get('/:id/payouts', getPayouts);
 router.get('/:id/notifications', getRiderInbox);

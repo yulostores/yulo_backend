@@ -110,9 +110,10 @@ const deliveryPartnerSchema = new mongoose.Schema(
     // document(s) gives them their approval back (they keep working while it is checked).
     pausedForDocuments: { type: Boolean, default: false },
     // ₹1,000 food safety fee (services/riderFee.service.js): paid in the app through Razorpay, or
-    // in cash/UPI recorded by an admin. Unpaid riders can't go online.
+    // in cash/UPI recorded by an admin. Unpaid riders can't go online. 'waived' = an admin let a
+    // trusted rider work without paying; no money came in, so it never counts as income.
     securityFee: {
-      status: { type: String, enum: ['unpaid', 'paid'], default: 'unpaid' },
+      status: { type: String, enum: ['unpaid', 'paid', 'waived'], default: 'unpaid' },
       amountPaise: { type: Number, default: null },
       paidAt: { type: Date, default: null },
       method: { type: String, enum: ['online', 'cash', 'upi', 'bank_transfer', null], default: null },
@@ -125,6 +126,9 @@ const deliveryPartnerSchema = new mongoose.Schema(
       recordedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
       reference: { type: String, default: null },
       note: { type: String, default: null },
+      // The latest waiver: who and when. Kept after it is undone or the rider pays.
+      waivedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+      waivedAt: { type: Date, default: null },
     },
     // Veg / Non-veg ('standard') fleet. Chosen by the rider at first onboarding (vehicle step) or by
     // the super admin when adding a partner; changed later only through a fleet change request.

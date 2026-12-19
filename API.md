@@ -4150,7 +4150,7 @@ GET /api/admin/delivery-partners/document-review/summary
 
 Queue: `data: { toCheck: [rider + pendingDocuments: [{ type, label, uploadedAt }]], waiting: [rider + rejectedDocuments: [{ type, label, reason, reuploadBy }], reuploadBy, overdue] }`. Summary: `data: { toCheck, rejected, attention, waitingReupload }` (rider counts; the admin sidebar badge shows `toCheck`).
 
-**Food safety fee** (₹1,000, `services/riderFee.service.js`). While `RIDER_SECURITY_FEE_REQUIRED` is not `false` (default on), a rider whose `securityFee.status` isn't `paid` gets `403 SECURITY_FEE_UNPAID` from `POST /partner/duty/toggle {online:true}` and no orders from the dispatcher.
+**Food safety fee** (₹1,000, `services/riderFee.service.js`). While `RIDER_SECURITY_FEE_REQUIRED` is not `false` (default on), a rider whose `securityFee.status` isn't `paid` or `waived` gets `403 SECURITY_FEE_UNPAID` from `POST /partner/duty/toggle {online:true}` and no orders from the dispatcher.
 
 | Endpoint | Who | Notes |
 | --- | --- | --- |
@@ -4158,6 +4158,8 @@ Queue: `data: { toCheck: [rider + pendingDocuments: [{ type, label, uploadedAt }
 | `POST /api/partner/security-fee/checkout` | rider | Opens a Razorpay order (`notes.kind: "rider_security_fee"`) → `{ url, orderId, amountPaise }`; the app opens `url` (`/rider-fee.html`) in the browser. `409 ALREADY_PAID` |
 | `POST /api/rider-fee/verify` | public (the page) | `{ razorpay_order_id, razorpay_payment_id, razorpay_signature }`, HMAC-checked, amount and capture confirmed with Razorpay. Second payment → `409` and a `rider_fee_duplicate_payment` stray payment to refund; wrong amount → `400` + `rider_fee_payment_refused` |
 | `POST /api/admin/delivery-partners/:id/security-fee` | admin | Paid outside the app: `{ method: "cash" \| "upi" \| "bank_transfer", reference?, note? }`. `409` if already paid. Logs `DELIVERY_PARTNER_SECURITY_FEE_RECORDED` |
+| `POST /api/admin/delivery-partners/:id/security-fee/waiver` | admin | Lets a trusted rider work without paying: `status: "waived"`, `waivedBy`, `waivedAt`. Not counted as income. The rider's `GET /partner/security-fee` then says `required: false`, and checkout answers `409 FEE_WAIVED`. `409 ALREADY_PAID` / `ALREADY_WAIVED`. Inbox + push `security_fee_waived`. Logs `DELIVERY_PARTNER_SECURITY_FEE_WAIVED` |
+| `DELETE /api/admin/delivery-partners/:id/security-fee/waiver` | admin | Undoes it: `unpaid` again, and an `active` rider goes `inactive` (a `busy` one finishes the delivery). `409 NOT_WAIVED`. Inbox + push `security_fee_due`. Logs `DELIVERY_PARTNER_SECURITY_FEE_WAIVER_UNDONE` |
 
 The Razorpay webhook settles fee orders too (`payment.captured` / `order.paid`). Paid → inbox + push `security_fee_paid`.
 
