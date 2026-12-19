@@ -66,6 +66,9 @@ const financeSettingsSchema = new mongoose.Schema(
     riderBaseKm: { type: Number, required: true },
     // …then this much per km beyond it.
     riderPerKmRate: { type: Number, required: true },
+    // …plus this incentive per km, over the same km (client, 2026-12-20). Paid by Yulo: the
+    // customer's delivery fee doesn't change. Versions saved before it existed paid none.
+    riderIncentivePerKmRate: { type: Number, default: 0 },
 
     // ── Settlement cycle & payouts ────────────────────────────────────────────
     settlementCycle: {

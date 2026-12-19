@@ -73,6 +73,20 @@ test('first read seeds version 1 with the agreed business defaults', async () =>
   assert.equal(await FinanceSettings.countDocuments(), 1);
 });
 
+test('settings saved before the rider incentive read it as 0, and unrelated edits keep it', async () => {
+  await getActiveSettings();
+  await FinanceSettings.collection.updateMany({}, { $unset: { riderIncentivePerKmRate: '' } });
+  __resetFinanceSettingsCache();
+  assert.equal((await getActiveSettings()).riderIncentivePerKmRate, 0);
+
+  await createVersion({ patch: { riderPerKmRate: 600, riderIncentivePerKmRate: 100 } });
+  __resetFinanceSettingsCache();
+  await createVersion({ patch: { riderBasePay: 2500 } });
+  __resetFinanceSettingsCache();
+  const s = await getActiveSettings();
+  assert.deepEqual([s.riderBasePay, s.riderPerKmRate, s.riderIncentivePerKmRate], [2500, 600, 100]);
+});
+
 test('the active settings object is frozen — callers cannot mutate the shared cache', async () => {
   const s = await getActiveSettings();
   assert.ok(Object.isFrozen(s));

@@ -119,6 +119,7 @@ const earningsIn = async (partnerId, { start, end }, excluded = []) => {
         count: { $sum: 1 },
         basePay: { $sum: { $ifNull: ['$deliveryAssignment.earningsBreakdown.basePay', 0] } },
         distancePay: { $sum: { $ifNull: ['$deliveryAssignment.earningsBreakdown.distancePay', 0] } },
+        distanceIncentive: { $sum: { $ifNull: ['$deliveryAssignment.earningsBreakdown.distanceIncentive', 0] } },
         surgePay: { $sum: { $ifNull: ['$deliveryAssignment.earningsBreakdown.surgePay', 0] } },
         tips: { $sum: { $ifNull: ['$deliveryAssignment.earningsBreakdown.tip', 0] } },
         penalty: { $sum: { $ifNull: ['$deliveryAssignment.earningsBreakdown.penalty', 0] } },
@@ -129,8 +130,11 @@ const earningsIn = async (partnerId, { start, end }, excluded = []) => {
     count: agg?.count ?? 0,
     basePay: round2(agg?.basePay),
     distancePay: round2(agg?.distancePay),
+    distanceIncentive: round2(agg?.distanceIncentive),
     tips: round2(agg?.tips),
-    gross: round2((agg?.basePay ?? 0) + (agg?.distancePay ?? 0) + (agg?.surgePay ?? 0) - (agg?.penalty ?? 0)),
+    gross: round2(
+      (agg?.basePay ?? 0) + (agg?.distancePay ?? 0) + (agg?.distanceIncentive ?? 0) + (agg?.surgePay ?? 0) - (agg?.penalty ?? 0)
+    ),
   };
 };
 
@@ -162,6 +166,7 @@ export const ensurePayoutForPeriod = async (partnerId, periodType = PAYABLE_PERI
     perDeliveryRate: toRupees((await getActiveSettings()).riderBasePay),
     basePay: earned.basePay,
     distancePay: earned.distancePay,
+    distanceIncentive: earned.distanceIncentive,
     tips: earned.tips,
     grossEarnings: earned.gross,
     netPayable: round2(earned.gross + earned.tips + incentives - deductions),
@@ -362,6 +367,7 @@ export const partnerPayoutHistory = async (partnerId, { limit = 12 } = {}) => {
     deliveriesCount: r.deliveriesCount ?? 0,
     basePay: r.basePay ?? 0,
     distancePay: r.distancePay ?? 0,
+    distanceIncentive: r.distanceIncentive ?? 0,
     tips: r.tips ?? 0,
     incentives: r.incentives ?? 0,
     deductions: r.deductions ?? 0,

@@ -37,10 +37,19 @@ const earningsOf = (o) => {
   const e = o.deliveryAssignment?.earningsBreakdown ?? {};
   const basePay = round2(e.basePay);
   const distancePay = round2(e.distancePay);
+  const distanceIncentive = round2(e.distanceIncentive);
   const surgePay = round2(e.surgePay);
   const tip = round2(e.tip);
   const penalty = round2(e.penalty);
-  return { basePay, distancePay, surgePay, tip, penalty, total: round2(basePay + distancePay + surgePay + tip - penalty) };
+  return {
+    basePay,
+    distancePay,
+    distanceIncentive,
+    surgePay,
+    tip,
+    penalty,
+    total: round2(basePay + distancePay + distanceIncentive + surgePay + tip - penalty),
+  };
 };
 
 const dropAreaOf = (addr) => {

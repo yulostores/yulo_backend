@@ -149,14 +149,14 @@ const addSplits = (a, b) => {
   return out;
 };
 
-// Rider pay frozen on delivered orders (base + distance + surge − penalty + tip), in paise.
+// Rider pay frozen on delivered orders (base + distance + distance incentive + surge − penalty + tip), in paise.
 const riderPayExpr = {
   $round: [
     {
       $multiply: [
         {
           $subtract: [
-            { $add: [n('$deliveryAssignment.earningsBreakdown.basePay'), n('$deliveryAssignment.earningsBreakdown.distancePay'), n('$deliveryAssignment.earningsBreakdown.surgePay'), n('$deliveryAssignment.earningsBreakdown.tip')] },
+            { $add: [n('$deliveryAssignment.earningsBreakdown.basePay'), n('$deliveryAssignment.earningsBreakdown.distancePay'), n('$deliveryAssignment.earningsBreakdown.distanceIncentive'), n('$deliveryAssignment.earningsBreakdown.surgePay'), n('$deliveryAssignment.earningsBreakdown.tip')] },
             n('$deliveryAssignment.earningsBreakdown.penalty'),
           ],
         },

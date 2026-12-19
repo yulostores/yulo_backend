@@ -85,12 +85,12 @@ const settingsFor = async (charges, at) => {
 // Orders from before paymentChannel existed only say paymentMethod.
 const channelOf = (doc) => doc.paymentChannel ?? (doc.paymentMethod === 'online' || doc.paidBy === 'online' ? 'online' : null);
 
-// Rider base + distance pay, frozen on the order at assignment (rupees there) — the tip is the
+// Rider base + distance pay + distance incentive, frozen on the order at assignment (rupees there) — the tip is the
 // rider's too but is tracked separately.
 const riderPayPaiseOf = (order) => {
   const e = order.deliveryAssignment?.earningsBreakdown;
   if (!e) return 0;
-  return toPaise((e.basePay ?? 0) + (e.distancePay ?? 0));
+  return toPaise((e.basePay ?? 0) + (e.distancePay ?? 0) + (e.distanceIncentive ?? 0));
 };
 
 // eligibleAt + clearsAt for an online row: the caller's explicit clearsAt (a backfill that knows

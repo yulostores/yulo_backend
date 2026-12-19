@@ -360,6 +360,8 @@ const orderSchema = new mongoose.Schema(
         basePay: { type: Number, default: 0 },
         distanceKm: { type: Number, default: null },
         distancePay: { type: Number, default: 0 },
+        // The per-km incentive on top of distancePay (Finance Settings riderIncentivePerKmRate).
+        distanceIncentive: { type: Number, default: 0 },
         surgePay: { type: Number, default: 0 },
         tip: { type: Number, default: 0 },
         penalty: { type: Number, default: 0 },

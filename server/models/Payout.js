@@ -11,10 +11,12 @@ const payoutSchema = new mongoose.Schema(
     // the sum of each delivery's frozen earningsBreakdown, below).
     perDeliveryRate: { type: Number, required: true },
     // Sums of the period's delivered orders' deliveryAssignment.earningsBreakdown (rupees):
-    // basePay + distancePay (+ surge − penalty) = grossEarnings; tips are the customers' and go
+    // basePay + distancePay + distanceIncentive (+ surge − penalty) = grossEarnings; tips are the customers' and go
     // to the rider in full on top.
     basePay: { type: Number, default: 0 },
     distancePay: { type: Number, default: 0 },
+    // The per-km incentive earned on deliveries. Not `incentives`, which an admin enters by hand.
+    distanceIncentive: { type: Number, default: 0 },
     tips: { type: Number, default: 0 },
     grossEarnings: { type: Number, default: 0 },
     incentives: { type: Number, default: 0 },

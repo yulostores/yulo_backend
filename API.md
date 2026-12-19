@@ -5750,7 +5750,7 @@ Fields (money in paise, percents as numbers): `foodGstPercent`, `serviceGstPerce
 `customerPlatformFee`, `dineInPlatformFeeUnit` (`bill|order`), `deliveryPerKmRate`,
 `deliveryMinCharge`, `deliveryDistanceRounding`, `settlementChargePercent`,
 `settlementChargeBase` (`customer_total|restaurant_share`), `codEnabled`, `riderBasePay`,
-`riderBaseKm`, `riderPerKmRate`, `settlementCycle { weekStartsOn, timezone }`, `payoutDayOfWeek`,
+`riderBaseKm`, `riderPerKmRate`, `riderIncentivePerKmRate` (extra per km over the same km, 0 = off), `settlementCycle { weekStartsOn, timezone }`, `payoutDayOfWeek`,
 `carryForwardNegative`, `payoutProvider` (`manual|bank_file|razorpayx|route`),
 `payoutBankFileFormat`, `refundFeeBorneBy { restaurant_reject, approval_timeout,
 customer_cancel_before_accept, restaurant_cancel_after_accept }` (`restaurant|platform`),
@@ -5852,7 +5852,7 @@ layout: Finance Settings `payoutBankFileFormat` (`generic_csv` until the bank's 
 ### Rider payouts (changed)
 
 `GET /api/admin/delivery-partners/:id/payouts?period=weekly|monthly` rows now carry `basePay`,
-`distancePay`, `tips`, `grossEarnings`, `netPayable` (= gross + tips + incentives − deductions)
+`distancePay`, `distanceIncentive`, `tips`, `grossEarnings` (incentive included), `netPayable` (= gross + tips + incentives − deductions)
 and `payable`. `POST /api/admin/delivery-partners/payouts/mark-paid { payoutIds }` →
 `{ modifiedCount, skipped: [{ payoutId, reason }] }` — only **weekly** payouts whose week has
 **ended** are paid; paid payouts are frozen (`409 PAYOUT_FROZEN` on adjust); monthly rows are
@@ -6051,13 +6051,14 @@ All three return the same shape. `days[]`: `{ date, orders, total }` for every d
 first, never cut short. `period=monthly` also returns `firstDeliveryAt` (or null): how far back there is anything to show.
 
 Earnings now adds `period { start, end }` (IST), real `tips`, and `deliveries[]`:
-`{ orderId, restaurantName, deliveredAt, distanceKm, basePay, distancePay, surgePay, tip, penalty, total }`
+`{ orderId, restaurantName, deliveredAt, distanceKm, basePay, distancePay, distanceIncentive, surgePay, tip, penalty, total }`
 (rupees, newest first, up to 100; `date=` lists the whole day). Rider pay is fixed when the rider accepts the order: base
-₹20 for the first 2 km, ₹5/km beyond (Finance Settings), plus the customer's tip — the offer's
-`fare` shows the same figure. COD offers carry `codAmount` = the order's `grandTotal`.
+₹20 for the first 2 km, ₹5/km plus any distance incentive beyond (Finance Settings), plus the
+customer's tip — the offer's `fare` shows the same figure, and its `distanceIncentive` how much of it is
+the incentive. The period's `incentiveBonus` is the sum of the lines' `distanceIncentive`. COD offers carry `codAmount` = the order's `grandTotal`.
 
-`GET /api/partner/orders/:orderId/summary` → `{ totalKm, payout: { basePay, distancePay, surge, tip, penalty, total } }`
-(rupees; frozen at acceptance; missing parts of a legacy breakdown are 0; `total` = base + distance + surge + tip − penalty,
+`GET /api/partner/orders/:orderId/summary` → `{ totalKm, payout: { basePay, distancePay, distanceIncentive, surge, tip, penalty, total } }`
+(rupees; frozen at acceptance; missing parts of a legacy breakdown are 0; `total` = base + distance + distance incentive + surge + tip − penalty,
 the same sum as the earnings lines). Rider socket event **`order_cancelled { orderId }`** — the order was cancelled;
 accept / verify-pickup / deliver on it answer `409 ORDER_CANCELLED` (`ORDER_UNAVAILABLE` if reassigned).
 

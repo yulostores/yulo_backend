@@ -34,6 +34,7 @@ const seedDefaults = () => ({
     env.DELIVERY_PARTNER_PER_DELIVERY_RATE !== undefined ? toPaise(env.DELIVERY_PARTNER_PER_DELIVERY_RATE) : 2000,
   riderBaseKm: 2,
   riderPerKmRate: env.DELIVERY_PARTNER_PER_KM_RATE !== undefined ? toPaise(env.DELIVERY_PARTNER_PER_KM_RATE) : 500,
+  riderIncentivePerKmRate: 0,
   settlementCycle: { weekStartsOn: 'monday', timezone: 'Asia/Kolkata' },
   payoutDayOfWeek: 'wednesday',
   carryForwardNegative: true,
@@ -65,6 +66,7 @@ export const FINANCE_SETTINGS_UNITS = {
   riderBasePay: 'paise',
   riderBaseKm: 'km',
   riderPerKmRate: 'paise per km',
+  riderIncentivePerKmRate: 'paise per km',
   settlementCycle: 'object',
   payoutDayOfWeek: 'enum',
   carryForwardNegative: 'boolean',
@@ -121,6 +123,8 @@ const fieldShape = {
   riderBasePay: paise(100_000),
   riderBaseKm: z.number().min(0).max(50),
   riderPerKmRate: paise(10_000),
+  // .default: versions saved before the incentive existed paid none.
+  riderIncentivePerKmRate: paise(10_000).default(0),
   settlementCycle: cycleSchema,
   payoutDayOfWeek: day,
   carryForwardNegative: z.boolean(),
@@ -151,6 +155,8 @@ export const financeSettingsPatchSchema = z
     payoutBankFileFormat: z.enum(BANK_FILE_FORMAT_IDS),
     // Same for the platform fee's GST: an unrelated edit must not reset it to 18 %.
     platformFeeGstPercent: percent(28),
+    // …nor switch the rider incentive off.
+    riderIncentivePerKmRate: paise(10_000),
   })
   .partial()
   .strict();
@@ -159,9 +165,11 @@ const SETTING_KEYS = Object.keys(fieldShape);
 const NESTED_KEYS = new Set(['settlementCycle', 'refundFeeBorneBy']);
 
 // A version saved before the platform fee had its own GST rate charged it 18 % — read it so, or
-// the history would show the change as "0 % → 18 %".
-const pickSettings = (doc) =>
-  Object.fromEntries(SETTING_KEYS.map((k) => [k, k === 'platformFeeGstPercent' ? doc[k] ?? 18 : doc[k]]));
+// the history would show the change as "0 % → 18 %". Likewise one saved before the rider incentive
+// paid ₹0.
+const SETTING_FALLBACKS = { platformFeeGstPercent: 18, riderIncentivePerKmRate: 0 };
+const withFallbacks = (doc) => ({ ...SETTING_FALLBACKS, ...doc });
+const pickSettings = (doc) => Object.fromEntries(SETTING_KEYS.map((k) => [k, doc[k] ?? SETTING_FALLBACKS[k]]));
 
 // Plain objects/arrays only — an ObjectId or Date is left alone (an ObjectId holds a Buffer,
 // which cannot be frozen).
@@ -234,7 +242,7 @@ export const getActiveSettings = async (at) => {
     throw new ApiError(500, 'FINANCE_SETTINGS_MISSING', 'No finance settings are in effect');
   }
 
-  const settings = deepFreeze(active);
+  const settings = deepFreeze(withFallbacks(active));
   if (nowLookup) {
     const next = await FinanceSettings.findOne({ effectiveFrom: { $gt: when } })
       .sort({ effectiveFrom: 1 })
@@ -247,11 +255,11 @@ export const getActiveSettings = async (at) => {
 };
 
 /** Every version, newest first — the history table in the admin portal. */
-export const listVersions = () => FinanceSettings.find().sort({ version: -1 }).lean();
+export const listVersions = async () => (await FinanceSettings.find().sort({ version: -1 }).lean()).map(withFallbacks);
 
 /** Versions saved with an effectiveFrom still in the future. */
-export const listUpcomingVersions = () =>
-  FinanceSettings.find({ effectiveFrom: { $gt: new Date() } }).sort({ effectiveFrom: 1 }).lean();
+export const listUpcomingVersions = async () =>
+  (await FinanceSettings.find({ effectiveFrom: { $gt: new Date() } }).sort({ effectiveFrom: 1 }).lean()).map(withFallbacks);
 
 // ── Writes ────────────────────────────────────────────────────────────────────
 
