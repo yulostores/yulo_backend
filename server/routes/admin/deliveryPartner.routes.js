@@ -25,6 +25,7 @@ import {
   undoSecurityFeeWaiver,
   setDocumentRequirements,
 } from '../../controllers/admin/deliveryPartner.controller.js';
+import * as trainingVideos from '../../controllers/admin/trainingVideo.controller.js';
 
 const router = Router();
 
@@ -39,6 +40,12 @@ const partnerDocumentFields = [
 router.get('/', list);
 router.post('/', uploadDocuments(partnerDocumentFields), create);
 router.get('/payouts/summary', payoutSummary);
+// The rider app's training videos (YouTube links). Literal paths, so before '/:id' below.
+router.get('/training-videos', trainingVideos.list);
+router.post('/training-videos', trainingVideos.create);
+router.put('/training-videos/order', trainingVideos.reorder);
+router.patch('/training-videos/:videoId', trainingVideos.update);
+router.delete('/training-videos/:videoId', trainingVideos.remove);
 router.post('/payouts/mark-paid', markPayoutsPaid);
 // Literal segments registered before '/:id' below — otherwise Express's param route would
 // greedily match 'fleet-change-requests' as an :id first, same reasoning as payouts/summary above.

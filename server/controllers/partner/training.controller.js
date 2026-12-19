@@ -4,6 +4,7 @@ import { ApiError } from '../../utils/ApiError.js';
 import { sendSuccess } from '../../utils/ApiResponse.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import { getTrainingStatus, updateProgress, completeModule, MAX_QUIZ_SCORE } from '../../services/training.service.js';
+import { listForPartner, markWatched } from '../../services/trainingVideo.service.js';
 
 // Training is reachable only after verification approval, matching RootNavigator.jsx's own
 // encoded order exactly: OnboardingStatus (VerificationStatus.jsx) comes before OnboardingTraining
@@ -60,4 +61,14 @@ export const postComplete = asyncHandler(async (req, res) => {
     quizScore: result.data.quizScore,
   });
   sendSuccess(res, 200, 'Module completed', status);
+});
+
+// GET /api/partner/training/videos — open to every signed-in rider, approved or not; nothing
+// depends on having watched them.
+export const getVideos = asyncHandler(async (req, res) => {
+  sendSuccess(res, 200, 'Training videos', { videos: await listForPartner(req.partner._id) });
+});
+
+export const postVideoWatched = asyncHandler(async (req, res) => {
+  sendSuccess(res, 200, 'Video watched', { videos: await markWatched(req.partner._id, req.params.videoId) });
 });

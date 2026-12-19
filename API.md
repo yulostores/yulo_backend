@@ -6037,6 +6037,31 @@ transferStatus, statement }`.
 
 ---
 
+## Training videos (YouTube)
+
+Admin (page: Delivery Partners):
+
+```
+GET    /api/admin/delivery-partners/training-videos              → data: { videos: [{ _id, title, description, youtubeId, url, isActive, createdAt }] }
+POST   /api/admin/delivery-partners/training-videos              { url, title?, description? }   → 201 data: { video }
+PATCH  /api/admin/delivery-partners/training-videos/:videoId     { url?, title?, description?, isActive? }
+DELETE /api/admin/delivery-partners/training-videos/:videoId
+PUT    /api/admin/delivery-partners/training-videos/order        { ids: [every video, in order] }
+```
+
+`url` is any YouTube video link (watch, youtu.be, Shorts, live, embed). Without a `title` YouTube's own
+is used. `400 INVALID_YOUTUBE_LINK | VIDEO_NOT_FOUND | VIDEO_NOT_PLAYABLE | TITLE_REQUIRED`,
+`409 VIDEO_ALREADY_ADDED`, `409 LIST_CHANGED` (reorder). Changing a video's link, or removing it, clears who watched it.
+
+Rider app (never required to go online):
+
+```
+GET  /api/partner/training/videos                      → data: { videos: [{ id, title, description, youtubeId, watched }] }
+POST /api/partner/training/videos/:videoId/watched     → the same list
+```
+
+---
+
 ## Partner — Earnings & Config
 
 ```

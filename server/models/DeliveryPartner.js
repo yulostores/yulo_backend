@@ -148,6 +148,15 @@ const deliveryPartnerSchema = new mongoose.Schema(
       completedModules: [completedTrainingModuleSchema],
       lastQuizScore: { type: Number, default: null },
       certificateStatus: { type: String, enum: ['pending', 'issued'], default: 'pending' },
+      // Training videos (models/TrainingVideo.js) watched to the end. Everything above belongs to
+      // the old fixed curriculum, kept for app versions from before the videos.
+      watchedVideos: [
+        {
+          _id: false,
+          videoId: { type: mongoose.Schema.Types.ObjectId, ref: 'TrainingVideo', required: true },
+          watchedAt: { type: Date, default: Date.now },
+        },
+      ],
     },
     // Field list matches Delivery-Partner/src/screens/profile/Notifications.jsx's toggle rows
     // exactly (orders/payments/promotions/appUpdates/soundVibration) — all default true, same as
