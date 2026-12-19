@@ -35,7 +35,7 @@ export const orderBreakdown = asyncHandler(async (req, res) => {
       paymentChannel: 'online',
       razorpayFeePaise: order.razorpayFee ?? 0,
       razorpayTaxPaise: order.razorpayTax ?? 0,
-      riderPayPaise: e ? toPaise((e.basePay ?? 0) + (e.distancePay ?? 0)) : 0,
+      riderPayPaise: e ? toPaise((e.basePay ?? 0) + (e.distancePay ?? 0) + (e.distanceIncentive ?? 0)) : 0,
       settings: await getActiveSettings(),
     });
   }

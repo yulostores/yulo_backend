@@ -32,11 +32,11 @@ const shortRef = (id) => `#${String(id).slice(-6).toUpperCase()}`;
 const channelOf = (doc) =>
   doc.paymentChannel ?? (doc.paymentMethod === 'online' || doc.paidBy === 'online' ? 'online' : doc.paymentMethod === 'cash' ? 'cod' : 'counter');
 
-// Rider base + distance (+ surge − penalty) + tip, from the breakdown frozen on the order.
+// Rider base + distance + distance incentive (+ surge − penalty) + tip, from the breakdown frozen on the order.
 const riderPayOf = (order) => {
   const e = order.deliveryAssignment?.earningsBreakdown;
   if (!e?.computedAt) return 0;
-  return toPaise((e.basePay ?? 0) + (e.distancePay ?? 0) + (e.surgePay ?? 0) - (e.penalty ?? 0) + (e.tip ?? 0));
+  return toPaise((e.basePay ?? 0) + (e.distancePay ?? 0) + (e.distanceIncentive ?? 0) + (e.surgePay ?? 0) - (e.penalty ?? 0) + (e.tip ?? 0));
 };
 
 const restaurantPayoutState = (entries, settlementsById, now) => {
@@ -399,6 +399,7 @@ export const weeklyReport = async ({ weekStart, now = new Date() } = {}) => {
       deliveries: p.deliveriesCount ?? 0,
       basePayPaise: toPaise(p.basePay ?? 0),
       distancePayPaise: toPaise(p.distancePay ?? 0),
+      distanceIncentivePaise: toPaise(p.distanceIncentive ?? 0),
       tipsPaise: toPaise(p.tips ?? 0),
       incentivesPaise: toPaise(p.incentives ?? 0),
       deductionsPaise: toPaise(p.deductions ?? 0),

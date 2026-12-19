@@ -523,11 +523,12 @@ const summaryPayout = (e = {}) => {
   const p = {
     basePay: e.basePay ?? 0,
     distancePay: e.distancePay ?? 0,
+    distanceIncentive: e.distanceIncentive ?? 0,
     surge: e.surgePay ?? 0,
     tip: e.tip ?? 0,
     penalty: e.penalty ?? 0,
   };
-  return { ...p, total: Math.round((p.basePay + p.distancePay + p.surge + p.tip - p.penalty) * 100) / 100 };
+  return { ...p, total: Math.round((p.basePay + p.distancePay + p.distanceIncentive + p.surge + p.tip - p.penalty) * 100) / 100 };
 };
 
 export const getOrderSummary = asyncHandler(async (req, res) => {

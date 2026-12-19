@@ -226,6 +226,6 @@ test('delivery summary: every part present (0 for a legacy breakdown) and the se
   const order = await delivered(new Date(), { basePay: 20, distancePay: 6.5, tip: 20, distanceKm: 3.3 });
   const res = await srv.get(`/api/partner/orders/${order._id}/summary`, partnerHeaders());
   assert.equal(res.status, 200, JSON.stringify(res.body));
-  assert.deepEqual(res.body.data.payout, { basePay: 20, distancePay: 6.5, surge: 0, tip: 20, penalty: 0, total: 46.5 });
+  assert.deepEqual(res.body.data.payout, { basePay: 20, distancePay: 6.5, distanceIncentive: 0, surge: 0, tip: 20, penalty: 0, total: 46.5 });
   assert.equal(res.body.data.totalKm, 3.3);
 });

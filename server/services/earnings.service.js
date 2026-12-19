@@ -46,6 +46,7 @@ export const getEarningsForPeriod = async (partnerId, periodType = 'today', { mo
           orders: { $sum: 1 },
           basePay: { $sum: { $ifNull: ['$deliveryAssignment.earningsBreakdown.basePay', 0] } },
           distancePay: { $sum: { $ifNull: ['$deliveryAssignment.earningsBreakdown.distancePay', 0] } },
+          distanceIncentive: { $sum: { $ifNull: ['$deliveryAssignment.earningsBreakdown.distanceIncentive', 0] } },
           peakSurge: { $sum: { $ifNull: ['$deliveryAssignment.earningsBreakdown.surgePay', 0] } },
           tips: { $sum: { $ifNull: ['$deliveryAssignment.earningsBreakdown.tip', 0] } },
           penalties: { $sum: { $ifNull: ['$deliveryAssignment.earningsBreakdown.penalty', 0] } },
@@ -65,7 +66,7 @@ export const getEarningsForPeriod = async (partnerId, periodType = 'today', { mo
           orders: { $sum: 1 },
           total: {
             $sum: {
-              $subtract: [{ $add: [part('basePay'), part('distancePay'), part('surgePay'), part('tip')] }, part('penalty')],
+              $subtract: [{ $add: [part('basePay'), part('distancePay'), part('distanceIncentive'), part('surgePay'), part('tip')] }, part('penalty')],
             },
           },
         },
@@ -87,6 +88,7 @@ export const getEarningsForPeriod = async (partnerId, periodType = 'today', { mo
     const e = o.deliveryAssignment?.earningsBreakdown ?? {};
     const basePay = round2(e.basePay);
     const distancePay = round2(e.distancePay);
+    const distanceIncentive = round2(e.distanceIncentive);
     const tip = round2(e.tip);
     const surgePay = round2(e.surgePay);
     const penalty = round2(e.penalty);
@@ -97,10 +99,11 @@ export const getEarningsForPeriod = async (partnerId, periodType = 'today', { mo
       distanceKm: e.distanceKm ?? null,
       basePay,
       distancePay,
+      distanceIncentive,
       surgePay,
       tip,
       penalty,
-      total: round2(basePay + distancePay + surgePay + tip - penalty),
+      total: round2(basePay + distancePay + distanceIncentive + surgePay + tip - penalty),
     };
   });
 
@@ -110,9 +113,9 @@ export const getEarningsForPeriod = async (partnerId, periodType = 'today', { mo
   const tips = round2(agg?.tips);
   const penalties = round2(agg?.penalties);
 
-  // No incentive-target or idle-pay programme exists yet (the app's "3 more orders → ₹120 bonus"
-  // and veg-fleet idle-pay rows are mock-ups) — 0, not fabricated.
-  const incentiveBonus = 0;
+  // The per-km distance incentive, the only incentive programme there is. Idle pay (the app's
+  // veg-fleet row is a mock-up) doesn't exist yet — 0, not fabricated.
+  const incentiveBonus = round2(agg?.distanceIncentive);
   const idlePay = 0;
 
   return {

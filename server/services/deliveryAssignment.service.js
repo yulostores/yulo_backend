@@ -99,7 +99,7 @@ export const rankCandidates = async (restaurant, { requireFleetType } = {}) => {
 /**
  * The rider's pay for this delivery, in the rupee shape Order.deliveryAssignment.earningsBreakdown
  * stores: Finance Settings' base pay for the first riderBaseKm of the restaurant → customer
- * distance, riderPerKmRate for every km beyond, and the customer's tip in full. Worked out when a
+ * distance, riderPerKmRate + riderIncentivePerKmRate for every km beyond, and the tip in full. Worked out when a
  * rider is assigned, so the offer, the delivery summary and the payout all agree.
  */
 /**
@@ -164,6 +164,7 @@ export const computeRiderEarningsBreakdown = async (order) => {
     basePay: toRupees(pay.basePay),
     distanceKm,
     distancePay: toRupees(pay.distancePay),
+    distanceIncentive: toRupees(pay.distanceIncentive),
     surgePay: 0,
     tip: toRupees(pay.tip),
     penalty: 0,
@@ -186,6 +187,7 @@ export const buildOfferPayload = async (order, candidate, { offerExpiresAt = ord
     needsUserLookup ? User.findById(order.userId).select('name phone').lean() : null,
   ]);
 
+  const pay = await computeRiderEarningsBreakdown(order);
   const dropKm = computeDropKm(restaurant, order);
   // Real when the candidate has a fresh location ping, null otherwise — never estimated from a
   // stale or missing position.
@@ -231,11 +233,10 @@ export const buildOfferPayload = async (order, candidate, { offerExpiresAt = ord
     dropKm,
     totalKm: pickupKm != null && dropKm != null ? Number((pickupKm + dropKm).toFixed(1)) : null,
     // What this delivery pays the rider — the same figure frozen onto the order when they
-    // accept (computeRiderEarningsBreakdown), tip included.
-    fare: await (async () => {
-      const e = await computeRiderEarningsBreakdown(order);
-      return Number((e.basePay + e.distancePay + e.tip).toFixed(2));
-    })(),
+    // accept (computeRiderEarningsBreakdown), distance incentive and tip included.
+    fare: Number((pay.basePay + pay.distancePay + pay.distanceIncentive + pay.tip).toFixed(2)),
+    // How much of `fare` is the distance incentive; the offer shows it on its own line.
+    distanceIncentive: pay.distanceIncentive,
     payment: order.paymentMethod === 'cash' ? 'cod' : 'prepaid',
     // Everything the customer owes — food, fees, GST and tip — not just the food subtotal.
     codAmount: order.paymentMethod === 'cash' ? (order.grandTotal ?? order.subtotal) : undefined,

@@ -100,21 +100,23 @@ export const computeRestaurantSettlementLine = ({
 
 /**
  * Rider pay for one delivery: riderBasePay covers the first riderBaseKm km of the
- * restaurant → customer distance; every km beyond earns riderPerKmRate. The tip is the
- * rider's in full, on top. distanceKm null (an unmeasurable drop) earns the base only.
+ * restaurant → customer distance; every km beyond earns riderPerKmRate plus the incentive
+ * riderIncentivePerKmRate, kept as its own figure. The tip is the rider's in full, on top. distanceKm null (an unmeasurable drop) earns the base only.
  * Returns paise.
  */
 export const computeRiderPay = ({ distanceKm, tipPaise = 0, settings }) => {
   const extraKm = distanceKm == null ? 0 : Math.max(0, distanceKm - settings.riderBaseKm);
   // Rounded to 3 decimals first so 3.4 − 2 = 1.4, not 1.3999999999999999.
   const distancePay = Math.round(settings.riderPerKmRate * Number(extraKm.toFixed(3)));
+  const distanceIncentive = Math.round((settings.riderIncentivePerKmRate ?? 0) * Number(extraKm.toFixed(3)));
   return {
     basePay: settings.riderBasePay,
     distanceKm,
     extraKm: Number(extraKm.toFixed(3)),
     distancePay,
+    distanceIncentive,
     tip: tipPaise,
-    total: settings.riderBasePay + distancePay + tipPaise,
+    total: settings.riderBasePay + distancePay + distanceIncentive + tipPaise,
   };
 };
 

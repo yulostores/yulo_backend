@@ -112,6 +112,16 @@ test('rider pay: base covers the first 2 km, ₹5/km beyond, tip on top', () => 
   assert.equal(computeRiderPay({ distanceKm: null, settings: SETTINGS }).total, 2000, 'unknown distance → base only');
 });
 
+test('the distance incentive is paid per km over the same km, as its own figure', () => {
+  const settings = { ...SETTINGS, riderPerKmRate: 600, riderIncentivePerKmRate: 150 };
+  const far = computeRiderPay({ distanceKm: 5.4, tipPaise: 1000, settings });
+  assert.equal(far.distancePay, 2040, '3.4 km × ₹6');
+  assert.equal(far.distanceIncentive, 510, '3.4 km × ₹1.50');
+  assert.equal(far.total, 2000 + 2040 + 510 + 1000);
+  assert.equal(computeRiderPay({ distanceKm: 2, settings }).distanceIncentive, 0, 'nothing within the base km');
+  assert.equal(computeRiderPay({ distanceKm: 5, settings: SETTINGS }).distanceIncentive, 0, 'older settings pay none');
+});
+
 test('legacy (pre-B3) orders get a usable breakdown from their rupee fields', () => {
   const c = chargesFromLegacyOrder({
     type: 'delivery',

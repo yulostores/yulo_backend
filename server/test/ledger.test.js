@@ -277,6 +277,54 @@ test('rider pay is frozen when the rider accepts: base + km beyond 2 km + tip', 
   assert.ok(e.computedAt);
 });
 
+test('distance incentive: on the offer, frozen at acceptance, in earnings, payout and Yulo\'s books', async () => {
+  const admin = partner._id; // any id: only recorded as who changed it
+  const financeSettings = await import('../services/financeSettings.service.js');
+  await financeSettings.createVersion({ patch: { riderPerKmRate: 600, riderIncentivePerKmRate: 100 } }, admin);
+  const order = await paidOnlineOrder({
+    tipPaise: 3000,
+    fields: {
+      status: 'confirmed',
+      deliveryAssignment: { status: 'unassigned', offeredTo: partner._id, offerStatus: 'offered', offerExpiresAt: new Date(Date.now() + 60_000) },
+    },
+  });
+  // 3.4 km: ₹20 + 1.4 × ₹6 + 1.4 × ₹1 + ₹30 tip.
+  const offer = await buildOfferPayload(order.toObject(), partner.toObject());
+  assert.equal(offer.fare, 59.8);
+  assert.equal(offer.distanceIncentive, 1.4);
+
+  const res = await srv.request('POST', `/api/partner/orders/${order._id}/accept`, { headers: partnerHeaders() });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  // A later change doesn't touch what was accepted.
+  await financeSettings.createVersion({ patch: { riderIncentivePerKmRate: 0 } }, admin);
+
+  await Order.updateOne({ _id: order._id }, { $set: { status: 'delivered', deliveredAt: new Date(), 'deliveryAssignment.status': 'delivered' } });
+  const summary = await srv.get(`/api/partner/orders/${order._id}/summary`, partnerHeaders());
+  assert.equal(summary.body.data.payout.distanceIncentive, 1.4);
+  assert.equal(summary.body.data.payout.total, 59.8);
+
+  const { body } = await srv.get('/api/partner/earnings?period=today', partnerHeaders());
+  assert.equal(body.data.totalEarned, 59.8);
+  assert.equal(body.data.incentiveBonus, 1.4);
+  assert.equal(body.data.days[0].total, 59.8);
+  assert.equal(body.data.deliveries[0].total, 59.8);
+
+  const { ensurePayoutForPeriod } = await import('../services/payout.service.js');
+  const payout = await ensurePayoutForPeriod(partner._id, 'weekly');
+  assert.equal(payout.distanceIncentive, 1.4);
+  assert.equal(payout.incentives, 0, 'separate from what an admin adds by hand');
+  assert.equal(payout.grossEarnings, 29.8);
+  assert.equal(payout.netPayable, 59.8);
+
+  const { listOrderHistory } = await import('../services/partnerOrderHistory.service.js');
+  const history = await listOrderHistory(partner._id, {});
+  assert.equal(history.orders[0].earnings.total, 59.8);
+
+  await ledgerService.recordOrderEarning(await Order.findById(order._id));
+  const saved = await Order.findById(order._id).select('+financials').lean();
+  assert.equal(saved.financials.riderPay, 2980, 'rider pay without the tip');
+});
+
 test('COD offer asks the rider to collect the full grand total, not the food subtotal', async () => {
   const order = await paidOnlineOrder({ fields: { paymentMethod: 'cash', paymentChannel: 'cod', paymentStatus: 'pending_cod' } });
   const offer = await buildOfferPayload(order.toObject(), partner.toObject());
