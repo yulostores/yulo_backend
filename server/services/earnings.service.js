@@ -2,22 +2,33 @@ import mongoose from 'mongoose';
 import Order from '../models/Order.js';
 import Restaurant from '../models/Restaurant.js';
 import { getPeriod } from './payout.service.js';
+import { getActiveSettings } from './financeSettings.service.js';
 
 const PERIOD_LABELS = { today: 'today', weekly: 'this week', monthly: 'this month' };
 const LINES_LIMIT = 100;
+// A single day lists every delivery; this is only a safety stop.
+const DAY_LINES_LIMIT = 500;
 
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 
-// A rider's earnings for today / this week / this month, from the SAME frozen per-order
+// A rider's earnings for today / this week / this month, any month ('YYYY-MM') or any day
+// ('YYYY-MM-DD'), from the SAME frozen per-order
 // earningsBreakdown (Order.deliveryAssignment.earningsBreakdown — base pay, distance pay and the
 // customer's tip, fixed when they accepted the order) that their weekly payout is summed from
 // (services/payout.service.js). So the total here and the payout for the same week agree, tips
 // included — tips used to be shown as a placeholder 0 and never paid.
 //
-// `deliveries` lists each delivery's own lines, newest first (up to LINES_LIMIT), so the app can
-// show how every rupee was earned. Periods are in the settlement time zone (IST).
-export const getEarningsForPeriod = async (partnerId, periodType = 'today') => {
-  const { start, end } = await getPeriod(periodType);
+// `deliveries` lists each delivery's own lines, newest first (up to LINES_LIMIT; a single day lists
+// all of them), so the app can show how every rupee was earned. `days` has the total of every day
+// with a delivery and has no limit. Periods and days are in the settlement time zone (IST).
+export const getEarningsForPeriod = async (partnerId, periodType = 'today', { month = null, date = null } = {}) => {
+  // Midday UTC on that date (or mid-month) is inside the asked-for period in any settlement zone.
+  const { start, end } = date
+    ? await getPeriod('today', new Date(`${date}T12:00:00Z`))
+    : month
+      ? await getPeriod('monthly', new Date(`${month}-15T12:00:00Z`))
+      : await getPeriod(periodType);
+  const timezone = (await getActiveSettings()).settlementCycle?.timezone ?? 'Asia/Kolkata';
   const match = {
     'deliveryAssignment.partnerId': new mongoose.Types.ObjectId(String(partnerId)),
     type: 'delivery',
@@ -25,7 +36,8 @@ export const getEarningsForPeriod = async (partnerId, periodType = 'today') => {
     deliveredAt: { $gte: start, $lte: end },
   };
 
-  const [[agg], orders] = await Promise.all([
+  const part = (field) => ({ $ifNull: [`$deliveryAssignment.earningsBreakdown.${field}`, 0] });
+  const [[agg], orders, byDay, first] = await Promise.all([
     Order.aggregate([
       { $match: match },
       {
@@ -42,9 +54,28 @@ export const getEarningsForPeriod = async (partnerId, periodType = 'today') => {
     ]),
     Order.find(match)
       .sort({ deliveredAt: -1 })
-      .limit(LINES_LIMIT)
+      .limit(date ? DAY_LINES_LIMIT : LINES_LIMIT)
       .select('restaurantId deliveredAt deliveryAssignment.earningsBreakdown')
       .lean(),
+    Order.aggregate([
+      { $match: match },
+      {
+        $group: {
+          _id: { $dateToString: { date: '$deliveredAt', format: '%Y-%m-%d', timezone } },
+          orders: { $sum: 1 },
+          total: {
+            $sum: {
+              $subtract: [{ $add: [part('basePay'), part('distancePay'), part('surgePay'), part('tip')] }, part('penalty')],
+            },
+          },
+        },
+      },
+      { $sort: { _id: 1 } },
+    ]),
+    // How far back the app's calendar can go. Only the current month's view asks.
+    periodType === 'monthly' && !month && !date
+      ? Order.findOne({ ...match, deliveredAt: { $ne: null } }).sort({ deliveredAt: 1 }).select('deliveredAt').lean()
+      : null,
   ]);
 
   const restaurants = await Restaurant.find({ _id: { $in: [...new Set(orders.map((o) => String(o.restaurantId)))] } })
@@ -85,7 +116,7 @@ export const getEarningsForPeriod = async (partnerId, periodType = 'today') => {
   const idlePay = 0;
 
   return {
-    label: PERIOD_LABELS[periodType] ?? periodType,
+    label: date ?? month ?? PERIOD_LABELS[periodType] ?? periodType,
     period: { start, end },
     totalEarned: round2(basePay + distancePay + peakSurge + tips + incentiveBonus + idlePay - penalties),
     orders: agg?.orders ?? 0,
@@ -96,6 +127,8 @@ export const getEarningsForPeriod = async (partnerId, periodType = 'today') => {
     peakSurge,
     tips,
     penalties,
+    days: byDay.map((d) => ({ date: d._id, orders: d.orders, total: round2(d.total) })),
+    ...(periodType === 'monthly' && !month && !date ? { firstDeliveryAt: first?.deliveredAt ?? null } : {}),
     deliveries,
   };
 };
