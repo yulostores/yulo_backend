@@ -48,6 +48,19 @@ const partnerApplicationSchema = new mongoose.Schema(
     notes: { type: [noteSchema], default: [] },
 
     accessTokenHash: { type: String, required: true, select: false },
+    // For Meta's Conversions API only (services/metaCapi.service.js): the browser's Meta cookies,
+    // IP, user agent and page, captured when the form was sent. Never shown on any screen.
+    adTracking: {
+      type: {
+        fbp: { type: String, default: null },
+        fbc: { type: String, default: null },
+        ip: { type: String, default: null },
+        userAgent: { type: String, default: null },
+        sourceUrl: { type: String, default: null },
+      },
+      default: null,
+      select: false,
+    },
 
     payment: {
       amountPaise: { type: Number, required: true },

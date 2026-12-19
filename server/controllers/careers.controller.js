@@ -160,6 +160,11 @@ const partnerSchema = z
     questions: optional(z.string().trim().max(1000)),
     // Employee ID of the Yulo team member who referred the business (optional; checked in the service).
     referenceId: optional(z.string().trim().toUpperCase().max(20, 'A Reference ID is at most 20 characters')),
+    // Meta's browser cookies (_fbp / _fbc), passed on to the Conversions API when the fee is paid.
+    meta: z
+      .object({ fbp: z.string().max(200).optional().nullable(), fbc: z.string().max(500).optional().nullable() })
+      .strict()
+      .optional(),
   })
   .strict()
   .superRefine((v, ctx) => {
@@ -181,8 +186,15 @@ export const partnerForm = asyncHandler(async (_req, res) => {
 
 /** POST /api/careers/partner-applications */
 export const createPartnerApplication = asyncHandler(async (req, res) => {
-  const fields = parseOr400(partnerSchema, req.body);
-  sendSuccess(res, 201, 'Application saved — pay the form fee to submit it', await partners.createApplication(fields));
+  const { meta, ...fields } = parseOr400(partnerSchema, req.body);
+  const adTracking = {
+    fbp: meta?.fbp || null,
+    fbc: meta?.fbc || null,
+    ip: req.ip || null,
+    userAgent: req.get('user-agent')?.slice(0, 500) || null,
+    sourceUrl: req.get('referer')?.slice(0, 500) || null,
+  };
+  sendSuccess(res, 201, 'Application saved — pay the form fee to submit it', await partners.createApplication(fields, { adTracking }));
 });
 
 export const getPartnerApplication = asyncHandler(async (req, res) => {

@@ -14,6 +14,7 @@ import {
   PARTNER_REVIEW_STATUSES,
   partnerCategoryLabel,
 } from '../config/partnerApplication.config.js';
+import { isMetaCapiEnabled, sendEvent, userDataOf } from './metaCapi.service.js';
 import { ApiError } from '../utils/ApiError.js';
 import { now } from '../utils/clock.js';
 import { csvCell } from '../utils/csv.js';
@@ -131,7 +132,7 @@ const withReferrers = async (views) => {
   return views.map((v) => ({ ...v, referredBy: v.referenceId ? people.get(v.referenceId) ?? null : null }));
 };
 
-export const createApplication = async (fields) => {
+export const createApplication = async (fields, { adTracking = null } = {}) => {
   if (fields.category === 'other' && !fields.otherCategory) {
     throw new ApiError(400, 'VALIDATION_ERROR', 'Tell us what kind of store it is', {
       fieldErrors: { otherCategory: ['Tell us what kind of store it is'] },
@@ -155,6 +156,7 @@ export const createApplication = async (fields) => {
     status: 'pending_payment',
     accessTokenHash: sha256(accessToken),
     payment: { amountPaise: PARTNER_APPLICATION_FEE_PAISE, status: 'pending' },
+    adTracking,
   });
   const razorpayOrder = await openOrder(application);
   return {
@@ -240,6 +242,8 @@ const markPaid = async (application, payment, via) => {
   if (updated) {
     // The form fee's tax invoice (never fails the payment).
     await issueForSourceSafely('partner_application', updated._id);
+    // Tell Meta about the sale (Conversions API) — in the background; never delays or fails the payment.
+    reportPurchaseToMeta(updated._id).catch(() => {});
     return { application: updated };
   }
   const current = await PartnerApplication.findById(application._id).lean();
@@ -248,6 +252,30 @@ const markPaid = async (application, payment, via) => {
     return { application: current, duplicate: true };
   }
   return { application: current };
+};
+
+// The same event_id as the careers site's browser Purchase (yulo_careers/src/screens/Submitted.jsx),
+// so Meta counts the sale once.
+export const metaPurchaseEventId = (id) => `partner_fee_${id}`;
+
+const reportPurchaseToMeta = async (id) => {
+  if (!isMetaCapiEnabled()) return null;
+  const a = await PartnerApplication.findById(id).select('+adTracking').lean();
+  if (!a) return null;
+  return sendEvent({
+    eventName: 'Purchase',
+    eventId: metaPurchaseEventId(a._id),
+    eventTime: a.payment?.paidAt ?? new Date(),
+    sourceUrl: a.adTracking?.sourceUrl || 'https://yulo-career.vercel.app/business',
+    userData: userDataOf({ phone: a.phone, name: a.ownerName, city: a.city, state: a.state, externalId: a._id, tracking: a.adTracking ?? {} }),
+    customData: {
+      currency: 'INR',
+      value: (a.payment?.amountPaise ?? 0) / 100,
+      content_name: 'Coupon partner application fee',
+      content_category: categoryOf(a),
+      order_id: a.applicationNumber ?? String(a._id),
+    },
+  });
 };
 
 const withGatewayState = async (payment) => {
