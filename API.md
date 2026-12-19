@@ -6042,11 +6042,17 @@ transferStatus, statement }`.
 ```
 GET /api/partner/config                          → data: { config: { codEnabled } }
 GET /api/partner/earnings?period=today|weekly|monthly
+GET /api/partner/earnings?month=YYYY-MM          any month
+GET /api/partner/earnings?date=YYYY-MM-DD        any day
 ```
+
+Send only one of `period`, `month`, `date` (`400 VALIDATION_ERROR` otherwise, or for a date that doesn't exist).
+All three return the same shape. `days[]`: `{ date, orders, total }` for every day with a delivery, oldest
+first, never cut short. `period=monthly` also returns `firstDeliveryAt` (or null): how far back there is anything to show.
 
 Earnings now adds `period { start, end }` (IST), real `tips`, and `deliveries[]`:
 `{ orderId, restaurantName, deliveredAt, distanceKm, basePay, distancePay, surgePay, tip, penalty, total }`
-(rupees, newest first, up to 100). Rider pay is fixed when the rider accepts the order: base
+(rupees, newest first, up to 100; `date=` lists the whole day). Rider pay is fixed when the rider accepts the order: base
 ₹20 for the first 2 km, ₹5/km beyond (Finance Settings), plus the customer's tip — the offer's
 `fare` shows the same figure. COD offers carry `codAmount` = the order's `grandTotal`.
 

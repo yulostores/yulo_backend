@@ -171,6 +171,44 @@ test('partner earnings: totals with tips, plus a line per delivery', async () =>
   assert.equal(first.restaurantName, 'Spice Route');
 });
 
+test('partner earnings: any past month, with every day totalled past the 100-line cap', async () => {
+  // 00:10 IST on 1 October is still 30 September in UTC: it belongs to October.
+  await delivered(new Date('2025-09-30T18:40:00Z'), { basePay: 20, tip: 5 });
+  await delivered(new Date('2025-09-30T18:00:00Z'), { basePay: 99 });
+  for (let i = 0; i < 104; i += 1) await delivered(new Date(Date.UTC(2025, 9, 20, 6, i % 60, i)), { basePay: 20 });
+
+  const { status, body } = await srv.get('/api/partner/earnings?month=2025-10', partnerHeaders());
+  assert.equal(status, 200, JSON.stringify(body));
+  assert.equal(body.data.orders, 105);
+  assert.equal(body.data.totalEarned, 2105);
+  assert.equal(body.data.deliveries.length, 100);
+  assert.deepEqual(body.data.days, [
+    { date: '2025-10-01', orders: 1, total: 25 },
+    { date: '2025-10-20', orders: 104, total: 2080 },
+  ]);
+
+  const day = await srv.get('/api/partner/earnings?date=2025-10-20', partnerHeaders());
+  assert.equal(day.body.data.deliveries.length, 104, 'a single day lists every delivery');
+  assert.equal(day.body.data.totalEarned, 2080);
+
+  const now = await srv.get('/api/partner/earnings?period=monthly', partnerHeaders());
+  assert.equal(now.body.data.orders, 0);
+  assert.equal(now.body.data.firstDeliveryAt, '2025-09-30T18:00:00.000Z');
+});
+
+test('partner earnings: a month is only my own deliveries, and bad dates are refused', async () => {
+  const other = await DeliveryPartner.create({ phone: '9222222222', fullName: 'Other' });
+  const order = await delivered(new Date('2025-10-05T06:00:00Z'));
+  await Order.updateOne({ _id: order._id }, { $set: { 'deliveryAssignment.partnerId': other._id } });
+  const mine = await srv.get('/api/partner/earnings?month=2025-10', partnerHeaders());
+  assert.equal(mine.body.data.orders, 0);
+  assert.deepEqual(mine.body.data.days, []);
+  for (const q of ['month=2025-13', 'month=x', 'date=2025-02-30', 'date=2025-2-3', 'month=2025-10&date=2025-10-05', 'period=weekly&month=2025-10', 'month=2025-10&month=2025-11']) {
+    const res = await srv.get(`/api/partner/earnings?${q}`, partnerHeaders());
+    assert.equal(res.status, 400, q);
+  }
+});
+
 test('partner config exposes the COD switch, behind partner auth', async () => {
   const anon = await srv.get('/api/partner/config');
   assert.equal(anon.status, 401);
