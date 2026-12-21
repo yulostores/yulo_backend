@@ -142,7 +142,7 @@ test('a GST-registered store with a legacy-format number can still save other de
 });
 
 test("the owner's GST toggle is recorded as their decision", async () => {
-  const id = await legacyRestaurant(completeStore({ settings: { ...completeStore().settings, gstNumber: VALID_GSTIN } }));
+  const id = await legacyRestaurant(completeStore({ settings: { ...completeStore().settings, gstNumber: VALID_GSTIN, gstLegalName: 'AR Trading' } }));
   const res = await patchSettings(id, { gstRegistered: true });
   assert.equal(res.status, 200, JSON.stringify(res.body));
   const doc = await raw(id);

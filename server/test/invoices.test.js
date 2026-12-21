@@ -186,6 +186,24 @@ test('the ₹100 careers forms: GST is inside the fee (₹84.75 + ₹15.25), iss
   assert.equal(job.invoiceNumber, 'YS/2627/00002');
 });
 
+test('restaurant invoices are billed to the registered business name, not the brand', async () => {
+  const { restaurant } = await makeRestaurant({
+    name: 'KFC Park Street',
+    settings: { gstNumber: '19AAACB1234C1Z2', ownerName: 'Anita', gstLegalName: 'AR Trading' },
+  });
+  const buyer = (await admin$('GET', `/buyers/restaurant/${restaurant._id}`)).body.data.buyer;
+  assert.equal(buyer.businessName, 'AR Trading');
+  assert.equal(buyer.gstin, '19AAACB1234C1Z2');
+  // The super admin finds the store by either name, and the list shows both.
+  for (const q of ['KFC', 'AR Trad']) {
+    const found = (await admin$('GET', `/buyers?q=${encodeURIComponent(q)}&kind=restaurant`)).body.data.buyers;
+    assert.deepEqual(found.map((b) => b.name), ['KFC Park Street (AR Trading)'], q);
+  }
+  // No registered name on file: the store name, as before.
+  const { restaurant: plain } = await makeRestaurant({ name: 'Brew Cafe Two' });
+  assert.equal((await admin$('GET', `/buyers/restaurant/${plain._id}`)).body.data.buyer.businessName, 'Brew Cafe Two');
+});
+
 test('manual invoice for a restaurant: QR stands at 5 % with a discount + platform fee at 18 %, IGST out of state', async () => {
   const { restaurant } = await makeRestaurant();
   const buyer = (await admin$('GET', `/buyers/restaurant/${restaurant._id}`)).body.data.buyer;

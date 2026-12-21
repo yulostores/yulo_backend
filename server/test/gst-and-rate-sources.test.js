@@ -94,11 +94,17 @@ test('owner: turning GST registration on without a valid GSTIN is refused', asyn
 });
 
 test('owner: GST registration with a valid GSTIN saves; multipart-style "true" strings work', async () => {
-  const res = await ownerPatch({ gstRegistered: 'true', settings: { gstNumber: VALID_GSTIN } });
+  // The registered business name (the legal name behind the GSTIN) comes with it.
+  const noName = await ownerPatch({ gstRegistered: 'true', settings: { gstNumber: VALID_GSTIN } });
+  assert.equal(noName.status, 400);
+  assert.match(noName.body.details.fieldErrors['settings.gstLegalName'], /Registered business name is required/);
+
+  const res = await ownerPatch({ gstRegistered: 'true', settings: { gstNumber: VALID_GSTIN, gstLegalName: ' AR Trading ' } });
   assert.equal(res.status, 200, JSON.stringify(res.body));
   const saved = await Restaurant.findById(restaurant._id).lean();
   assert.equal(saved.gstRegistered, true);
   assert.equal(saved.settings.gstNumber, VALID_GSTIN);
+  assert.equal(saved.settings.gstLegalName, 'AR Trading');
 
   const bogus = await ownerPatch({ gstRegistered: 'yes' });
   assert.equal(bogus.status, 400);

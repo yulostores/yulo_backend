@@ -284,6 +284,26 @@ export const STORE_SETTINGS_FIELDS = [
       },
     },
   },
+  // The legal name behind the GSTIN — what Yulo's invoices to the restaurant are billed to.
+  // Customers never see it: their bills carry the store's brand name. Required alongside the
+  // GST number once the restaurant is GST-registered.
+  {
+    path: 'settings.gstLegalName',
+    wide: true,
+    label: 'Registered Business Name (as on GST)',
+    section: 'licenses',
+    type: 'text',
+    required: false,
+    minLength: 2,
+    maxLength: 120,
+    placeholder: 'AR Trading',
+    help: "The legal name on your GST registration. Yulo's tax invoices to you use this name; your customers' bills keep showing your store name.",
+    requiredWhen: {
+      path: 'gstRegistered',
+      equals: true,
+      rules: { requiredMessage: 'Registered business name is required for a GST-registered restaurant' },
+    },
+  },
   {
     path: 'settings.healthPermitId',
     label: 'FSSAI License No.',

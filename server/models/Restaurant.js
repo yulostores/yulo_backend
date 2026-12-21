@@ -110,6 +110,10 @@ const restaurantSchema = new mongoose.Schema(
       alternatePhone:       { type: String },
       panNumber:            { type: String },
       gstNumber:            { type: String },
+      // The registered business name on the GST registration (e.g. "AR Trading" for a KFC
+      // franchise). Yulo's tax invoices to the restaurant are billed to this name; the bills
+      // the restaurant gives its customers keep using the store's brand name (`name`).
+      gstLegalName:         { type: String, trim: true },
       gstPercent:           { type: Number, default: 5 },
       // Legacy — dine-in service charge is now the fixed amount below (no longer read).
       serviceChargePercent: { type: Number, default: 10 },

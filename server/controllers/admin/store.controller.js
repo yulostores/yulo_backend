@@ -420,7 +420,7 @@ export const update = asyncHandler(async (req, res) => {
   }
   // Business settings: the whole object comes back on every save, so only values that
   // changed are checked — a store with an old, malformed value can still be edited otherwise.
-  const SETTINGS_CHECKED = ['legalEntityType', 'ownerName', 'panNumber', 'healthPermitId', 'registrationNo'];
+  const SETTINGS_CHECKED = ['legalEntityType', 'ownerName', 'panNumber', 'gstLegalName', 'healthPermitId', 'registrationNo'];
   if (data.settings && typeof data.settings === 'object' && SETTINGS_CHECKED.some((k) => Object.hasOwn(data.settings, k))) {
     const current = await Restaurant.findById(req.params.id).select('settings').lean();
     for (const key of SETTINGS_CHECKED) {

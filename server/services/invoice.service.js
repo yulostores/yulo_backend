@@ -258,14 +258,16 @@ const sellerBuyer = async (sellerId) => {
 };
 
 const restaurantBuyer = async (restaurantId) => {
-  const r = await Restaurant.findById(restaurantId).select('name category address phone email settings.gstNumber settings.ownerName').lean();
+  const r = await Restaurant.findById(restaurantId).select('name category address phone email settings.gstNumber settings.gstLegalName settings.ownerName').lean();
   if (!r) return null;
   const a = r.address ?? {};
   return {
     kind: 'restaurant',
     refId: r._id,
     type: restaurantType(r.category),
-    businessName: r.name,
+    // Billed to the registered business behind the GSTIN ("AR Trading"), not the brand the
+    // customers see ("KFC"); the store code still says which store it is.
+    businessName: r.settings?.gstLegalName?.trim() || r.name,
     contactName: r.settings?.ownerName ?? null,
     phone: r.phone ?? null,
     email: r.email ?? null,
@@ -284,11 +286,18 @@ export const searchBuyers = async ({ q, kind } = {}) => {
   const rx = text ? new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i') : null;
   const [sellers, restaurants] = await Promise.all([
     kind === 'restaurant' ? [] : Seller.find(rx ? { businessName: rx } : {}).select('businessName address.city').sort({ businessName: 1 }).limit(10).lean(),
-    kind === 'seller' ? [] : Restaurant.find(rx ? { name: rx } : {}).select('name address.city').sort({ name: 1 }).limit(10).lean(),
+    kind === 'seller' ? [] : Restaurant.find(rx ? { $or: [{ name: rx }, { 'settings.gstLegalName': rx }] } : {}).select('name address.city settings.gstLegalName').sort({ name: 1 }).limit(10).lean(),
   ]);
   return {
     buyers: [
-      ...restaurants.map((r) => ({ kind: 'restaurant', id: String(r._id), name: r.name, city: r.address?.city ?? null, storeCode: storeCodeOf('restaurant', r._id) })),
+      ...restaurants.map((r) => ({
+        kind: 'restaurant',
+        id: String(r._id),
+        // "KFC (AR Trading)" so the super admin finds the store by either name.
+        name: r.settings?.gstLegalName?.trim() && r.settings.gstLegalName.trim() !== r.name ? `${r.name} (${r.settings.gstLegalName.trim()})` : r.name,
+        city: r.address?.city ?? null,
+        storeCode: storeCodeOf('restaurant', r._id),
+      })),
       ...sellers.map((s) => ({ kind: 'seller', id: String(s._id), name: s.businessName, city: s.address?.city ?? null, storeCode: storeCodeOf('seller', s._id) })),
     ],
   };

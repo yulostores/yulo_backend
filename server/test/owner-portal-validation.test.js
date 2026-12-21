@@ -350,3 +350,17 @@ describe('partnership: up to 4 partner names', () => {
     assert.deepEqual((await Restaurant.findById(restaurant._id).lean()).settings.partnerNames, []);
   });
 });
+
+describe('registered business name (as on GST)', () => {
+  test('a store whose licences are saved can still fill it in once; then only support changes it', async () => {
+    await Restaurant.updateOne({ _id: restaurant._id }, { $set: { 'settings.healthPermitId': 'FSSAI-1' }, $unset: { 'settings.gstLegalName': '' } });
+    const first = await call('PATCH', '/settings', { settings: { gstLegalName: 'AR Trading' } });
+    assert.equal(first.status, 200, JSON.stringify(first.body));
+    assert.equal((await Restaurant.findById(restaurant._id).lean()).settings.gstLegalName, 'AR Trading');
+
+    const changed = await call('PATCH', '/settings', { settings: { gstLegalName: 'Someone Else Pvt Ltd' } });
+    assert.equal(changed.status, 400);
+    assert.equal(changed.body.code, 'FIELD_LOCKED');
+    assert.equal((await Restaurant.findById(restaurant._id).lean()).settings.gstLegalName, 'AR Trading');
+  });
+});

@@ -112,3 +112,13 @@ test('requiredWhen: GST number rules switch on only for a GST-registered restaur
   assert.match(check({ gstRegistered: true, settings: { gstNumber: '27AACR1234F1Z1' } }), /valid 15-character GSTIN/);
   assert.equal(check({ gstRegistered: true, settings: { gstNumber: '27AAPFU0939F1ZV' } }), null);
 });
+
+test('requiredWhen: the registered business name is needed only for a GST-registered restaurant', () => {
+  const field = getStoreSettingsField('settings.gstLegalName');
+  assert.equal(field.section, 'licenses', 'sits with the GST number and is locked once saved');
+  const check = (values) => validateField(effectiveField(field, values), values.settings.gstLegalName);
+  assert.equal(check({ gstRegistered: false, settings: { gstLegalName: '' } }), null);
+  assert.match(check({ gstRegistered: true, settings: { gstLegalName: '  ' } }), /Registered business name is required/);
+  assert.equal(check({ gstRegistered: true, settings: { gstLegalName: 'AR Trading' } }), null);
+  assert.match(check({ gstRegistered: true, settings: { gstLegalName: 'x'.repeat(121) } }), /120/);
+});

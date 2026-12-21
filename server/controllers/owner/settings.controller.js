@@ -290,7 +290,7 @@ export const updateSettings = asyncHandler(async (req, res) => {
     }
   }
   const settingsPatch = {};
-  for (const key of ['legalEntityType', 'ownerName', 'panNumber', 'gstNumber', 'healthPermitId', 'registrationNo']) {
+  for (const key of ['legalEntityType', 'ownerName', 'panNumber', 'gstNumber', 'gstLegalName', 'healthPermitId', 'registrationNo']) {
     if (settings?.[key] !== undefined) settingsPatch[key] = settings[key];
   }
   // Partner names: trimmed, blanks dropped — and only kept for a partnership.
