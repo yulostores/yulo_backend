@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { uploadFields } from '../../middleware/upload.js';
 import { validate } from '../../middleware/validate.js';
 import { getSettings, updateSettings, getHours, updateHours, getDelivery, updateDelivery } from '../../controllers/owner/settings.controller.js';
+import { getAccount, requestClosure } from '../../controllers/owner/account.controller.js';
 import {
   BRAND_IMAGE_FIELDS,
   BRAND_IMAGE_MAX_MB,
@@ -74,5 +75,7 @@ router.get('/hours', getHours);
 router.patch('/hours', validate(operatingHoursSchema), updateHours);
 router.get('/delivery', getDelivery);
 router.patch('/delivery', validate(deliverySchema), updateDelivery);
+router.get('/account', getAccount);
+router.post('/account/closure-request', requestClosure);
 
 export default router;

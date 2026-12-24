@@ -11,6 +11,7 @@ router.use((_req, res, next) => {
 });
 
 router.get('/overview', payments.overview);
+router.get('/week', payments.week);
 // Paid any day: balance, payments received, and the daily / range report.
 router.get('/balance', payments.balance);
 router.get('/received', payments.received);

@@ -35,6 +35,14 @@ const historySchema = z.object({
   ...paging,
 });
 
+const weekSchema = z.object({ weekStart: z.coerce.date().optional() });
+
+// GET /api/owner/:restaurantId/payments/week?weekStart — one week summed (the redesign's week card).
+export const week = asyncHandler(async (req, res) => {
+  const q = parse(weekSchema, req.query);
+  sendSuccess(res, 200, 'Payments week', await ownerPayments.weekSummary(req.restaurant._id, q));
+});
+
 // GET /api/owner/:restaurantId/payments/overview
 export const overview = asyncHandler(async (req, res) => {
   const q = parse(overviewSchema, req.query);

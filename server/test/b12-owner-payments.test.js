@@ -276,6 +276,60 @@ test('overview: next payout, still clearing, Yulo money (no counter fee), destin
   assert.equal(pending.recentOrders.rows.length, 2);
 });
 
+test('week: online earnings − table dues = the statement net; counter takings by method; empty weeks are zero', async () => {
+  const s = await statementOf();
+  const counterBill = await Bill.findById(ids.counterBill).lean();
+  const w = ok(await get(`/week?weekStart=${WEEK.toISOString()}`));
+  assert.equal(new Date(w.period.start).toISOString(), '2026-10-04T18:30:00.000Z', 'Mon 5 Oct IST');
+  assert.equal(w.frequency, 'weekly');
+  assert.equal(String(w.statement.statementId), String(s._id));
+  assert.equal(w.statement.netPaise, NET);
+
+  // Online: two delivered orders and the online bill are in the statement (cleared); one refund.
+  assert.equal(w.online.orderCount, 4);
+  assert.deepEqual(w.online.cleared, { count: 3, amountPaise: 30250 + 27355 + 30355 });
+  assert.deepEqual(w.online.refunded, { count: 1, amountPaise: -1138 });
+  assert.deepEqual(w.online.clearing, { count: 0, amountPaise: 0 }, 'the clearing orders are this week, not that one');
+  assert.equal(w.online.earningsPaise, 30250 + 27355 + 30355 - 1138);
+
+  // At the table: the UPI bill — its takings, and the platform fee owed on it.
+  assert.equal(w.table.billCount, 1);
+  assert.deepEqual(w.table.dues, { count: 1, amountPaise: 1242 });
+  assert.equal(w.table.perBillDuesPaise, 1242);
+  assert.deepEqual(w.table.upi, { count: 1, amountPaise: counterBill.charges.grandTotal });
+  assert.deepEqual(w.table.cash, { count: 0, amountPaise: 0 });
+
+  assert.equal(w.estimatedPayoutPaise, NET, 'earnings − dues is what the statement pays');
+  assert.equal(w.totalCount, 5);
+
+  const empty = ok(await get('/week?weekStart=2026-09-01T06:00:00Z'));
+  assert.equal(empty.statement, null);
+  assert.equal(empty.totalCount, 0);
+  assert.equal(empty.estimatedPayoutPaise, 0);
+
+  // This week: the two orders still clearing, plus one refunded before any ledger row — it
+  // must count as nothing, never as its projected net.
+  await Order.create({
+    restaurantId: restaurant._id,
+    type: 'delivery',
+    items: [{ menuItemId: restaurant._id, name: 'Thali', price: 300, quantity: 1 }],
+    subtotal: 300,
+    charges: (await Order.findById(ids.case1).lean()).charges,
+    paymentMethod: 'online',
+    paymentChannel: 'online',
+    paymentStatus: 'refunded',
+    status: 'cancelled',
+  });
+  const now = ok(await get('/week'));
+  assert.equal(now.online.clearing.count, 2);
+  assert.deepEqual(now.online.refunded, { count: 1, amountPaise: 0 });
+  assert.equal(now.online.earningsPaise, now.online.clearing.amountPaise);
+
+  const others = ok(await get(`/week?weekStart=${WEEK.toISOString()}`, otherOwner));
+  assert.equal(others.totalCount, 0, "B's week never shows A's orders");
+  assert.equal((await get('/week?weekStart=not-a-date')).status, 400);
+});
+
 test('status derivation follows the payout: eligible → settled once paid; history and statement agree', async () => {
   const s = await statementOf();
   await settlementService.scheduleSettlement(s._id, { scheduledFor: '2026-10-26' }, admin._id);

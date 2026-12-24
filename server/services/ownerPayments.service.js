@@ -268,6 +268,104 @@ export const overview = async (restaurantId, { statementId, weekStart, status, p
   };
 };
 
+// ── One week, summed (restaurant_redesign.html Payments: the week card, Online payments, At the table)
+
+const COUNTER_METHODS = ['cash', 'upi', 'card'];
+const bucket = () => ({ count: 0, amountPaise: 0 });
+const add = (b, paise) => {
+  b.count += 1;
+  b.amountPaise += paise ?? 0;
+};
+// What the customer paid for a document settled at the restaurant (cash / UPI / card): Yulo
+// never held this money, it only charges the per-bill platform fee ("dues") against it.
+const counterTotalOf = (doc) => doc.charges?.grandTotal ?? doc.paymentAmountPaise ?? (doc.grandTotal != null ? toPaise(doc.grandTotal) : 0);
+
+/**
+ * GET …/payments/week?weekStart. Every order and bill of one week (orders by when they were
+ * placed, bills by when they were paid), summed the way the redesign draws them:
+ *   online   — money Yulo collected: clearing (pending), cleared (eligible), paid out (settled),
+ *              on hold and refunded; `earningsPaise` is what they net the restaurant, on-hold ones
+ *              excluded (they are not in a payout until released).
+ *   table    — bills and orders paid at the restaurant: the platform-fee dues and the takings by
+ *              cash / UPI / card.
+ *   estimatedPayoutPaise = online earnings − dues.
+ * `statement` is the week's statement once it exists (its net is the figure actually paid).
+ */
+export const weekSummary = async (restaurantId, { weekStart, now = new Date() } = {}) => {
+  const rid = oid(restaurantId);
+  const { settings, timezone } = await settingsZone();
+  const bounds = weekBounds(weekStart ? new Date(weekStart) : now, settings.settlementCycle);
+  const inWeek = { $gte: bounds.start, $lte: bounds.end };
+
+  // The same week a statement would put each one in: by its ledger rows' eligibleAt. Orders and
+  // bills with no ledger row yet (still in flight) fall in the week they were placed / paid.
+  const [weekEntries, newOrders, newBills, statement] = await Promise.all([
+    RestaurantLedgerEntry.find({ restaurantId: rid, eligibleAt: inWeek }).select('orderId billId').lean(),
+    Order.find({ ...ORDER_FILTER(rid), createdAt: inWeek }).select('_id').lean(),
+    Bill.find({ ...BILL_FILTER(rid), $or: [{ paidAt: inWeek }, { paidAt: null, createdAt: inWeek }] }).select('_id').lean(),
+    RestaurantSettlement.findOne({ restaurantId: rid, periodStart: { $lte: bounds.end }, periodEnd: { $gte: bounds.start } })
+      .sort({ periodStart: -1 })
+      .lean(),
+  ]);
+  const [ledgeredOrders, ledgeredBills] = await Promise.all([
+    newOrders.length ? RestaurantLedgerEntry.distinct('orderId', { orderId: { $in: newOrders.map((o) => o._id) } }) : [],
+    newBills.length ? RestaurantLedgerEntry.distinct('billId', { billId: { $in: newBills.map((b) => b._id) } }) : [],
+  ]);
+  const unledgered = (docs, ledgered) => {
+    const has = new Set(ledgered.map(String));
+    return docs.map((d) => d._id).filter((id) => !has.has(String(id)));
+  };
+  const orderIds = [...weekEntries.map((e) => e.orderId).filter(Boolean), ...unledgered(newOrders, ledgeredOrders)];
+  const billIds = [...weekEntries.map((e) => e.billId).filter(Boolean), ...unledgered(newBills, ledgeredBills)];
+  const [orders, bills] = await Promise.all([
+    orderIds.length ? Order.find({ ...ORDER_FILTER(rid), _id: { $in: orderIds } }).select(ORDER_FIELDS).lean() : [],
+    billIds.length ? Bill.find({ ...BILL_FILTER(rid), _id: { $in: billIds } }).select(BILL_FIELDS).lean() : [],
+  ]);
+  const docs = new Map([...orders, ...bills].map((d) => [String(d._id), d]));
+  const rows = await buildRows({ orders, bills, settings, now });
+
+  const online = { orderCount: 0, earningsPaise: 0, clearing: bucket(), cleared: bucket(), paidOut: bucket(), onHold: bucket(), refunded: bucket() };
+  const table = { count: 0, billCount: 0, orderCount: 0, dues: bucket(), cash: bucket(), upi: bucket(), card: bucket(), other: bucket() };
+  for (const r of rows) {
+    // A refunded order never earns: with no ledger row yet its row carries the projected net,
+    // so only what the refund costs (Razorpay's kept fee, a negative) counts.
+    const net = r.status === 'refunded' ? Math.min(r.youReceivePaise ?? 0, 0) : r.youReceivePaise ?? 0;
+    if (isOnline(r.paymentType)) {
+      online.orderCount += 1;
+      const b = { pending: online.clearing, eligible: online.cleared, settled: online.paidOut, on_hold: online.onHold, refunded: online.refunded }[r.status];
+      if (b) add(b, net);
+      if (r.status !== 'on_hold') online.earningsPaise += net;
+    } else {
+      table.count += 1;
+      if (r.kind === 'bill') table.billCount += 1;
+      else table.orderCount += 1;
+      if (net < 0) add(table.dues, -net);
+      const method = COUNTER_METHODS.includes(r.counterMethod) ? r.counterMethod : 'other';
+      add(table[method], counterTotalOf(docs.get(String(r.id))));
+    }
+  }
+
+  return {
+    period: { start: bounds.start, end: bounds.end },
+    frequency: payoutMode() === 'weekly' ? 'weekly' : 'anytime',
+    statement: statement
+      ? {
+          statementId: statement._id,
+          netPaise: statement.totals?.netPayable ?? 0,
+          transferStatus: transferOf(statement).status,
+          transferDate: transferDateOf(statement),
+          eligibility: eligibilityOf(statement),
+          holdLabel: holdLabelOf(statement),
+          ownerView: ownerViewOf(statement, { timezone }),
+        }
+      : null,
+    online,
+    table: { ...table, perBillDuesPaise: table.dues.count ? Math.round(table.dues.amountPaise / table.dues.count) : 0 },
+    estimatedPayoutPaise: online.earningsPaise - table.dues.amountPaise,
+    totalCount: rows.length,
+  };
+};
+
 // ── Payout history ────────────────────────────────────────────────────────────
 
 const dateRangeFilter = ({ from, to }) => {
