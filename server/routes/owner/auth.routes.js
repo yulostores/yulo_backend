@@ -1,6 +1,9 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { ownerSignup, ownerLogin, ownerLogout } from '../../controllers/owner/auth.controller.js';
+import {
+  ownerSignup, ownerLogin, ownerLogout,
+  ownerForgotPasswordRequest, ownerForgotPasswordReset, ownerChangePassword,
+} from '../../controllers/owner/auth.controller.js';
 import { authenticate } from '../../middleware/authenticate.js';
 import { authorizeRole } from '../../middleware/authorizeRole.js';
 import { authLimiter } from '../../middleware/rateLimiter.js';
@@ -23,19 +26,32 @@ const mobileSchema = z
   });
 
 // Keep the name / phone / password rules in step with OwnerLoginPage.jsx in yulo_restaurant.
+const passwordRule = z
+  .string()
+  .min(8, 'Password must be at least 8 characters')
+  .max(64, 'Password must be at most 64 characters')
+  .regex(/[a-z]/, 'Password needs a lowercase letter')
+  .regex(/[A-Z]/, 'Password needs an uppercase letter')
+  .regex(/\d/, 'Password needs a number')
+  .regex(/[^A-Za-z0-9]/, 'Password needs a special character');
+
 const signupSchema = z.object({
   name: z.string().trim().min(2, 'Full name must be at least 2 characters').max(60, 'Full name must be at most 60 characters'),
   email: z.string().email(),
-  password: z
-    .string()
-    .min(8, 'Password must be at least 8 characters')
-    .max(64, 'Password must be at most 64 characters')
-    .regex(/[a-z]/, 'Password needs a lowercase letter')
-    .regex(/[A-Z]/, 'Password needs an uppercase letter')
-    .regex(/\d/, 'Password needs a number')
-    .regex(/[^A-Za-z0-9]/, 'Password needs a special character'),
+  password: passwordRule,
   phone: mobileSchema,
 });
+
+const forgotRequestSchema = z.object({ phone: mobileSchema }).strict();
+const forgotResetSchema = z.object({
+  phone: mobileSchema,
+  otp: z.string().trim().regex(/^\d{4,6}$/, 'Enter the code sent to your mobile'),
+  newPassword: passwordRule,
+}).strict();
+const changePasswordSchema = z.object({
+  currentPassword: z.string().min(1, 'Enter your current password').max(200),
+  newPassword: passwordRule,
+}).strict();
 
 const loginSchema = z.object({
   phone: mobileSchema,
@@ -45,5 +61,8 @@ const loginSchema = z.object({
 router.post('/signup', authLimiter, validate(signupSchema), ownerSignup);
 router.post('/login', authLimiter, validate(loginSchema), ownerLogin);
 router.post('/logout', authenticate, authorizeRole('restaurant_owner'), ownerLogout);
+router.post('/forgot-password/request', authLimiter, validate(forgotRequestSchema), ownerForgotPasswordRequest);
+router.post('/forgot-password/reset', authLimiter, validate(forgotResetSchema), ownerForgotPasswordReset);
+router.post('/change-password', authLimiter, authenticate, authorizeRole('restaurant_owner'), validate(changePasswordSchema), ownerChangePassword);
 
 export default router;

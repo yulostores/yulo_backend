@@ -148,6 +148,9 @@ const userSchema = new mongoose.Schema(
     // (undefined) when unset is what makes `sparse: true` actually skip those documents.
     email: { type: String, unique: true, sparse: true, lowercase: true, trim: true },
     passwordHash: { type: String, default: null },
+    // Set when the password is changed or reset. Tokens issued before it no longer work
+    // (middleware/authenticate.js, auth.controller refresh), so every other session ends.
+    passwordChangedAt: { type: Date, default: null },
     phone: { type: String, unique: true, sparse: true, trim: true },
     // 'guest' — an anonymous browsing session minted by POST /api/auth/customer/guest
     // (controllers/auth.controller.js's guestLogin). Same shape as a customer (no

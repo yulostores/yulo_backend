@@ -3,7 +3,7 @@ import { env } from '../config/env.js';
 import User from '../models/User.js';
 import { ApiError } from '../utils/ApiError.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
-import { isTokenRevoked } from '../services/auth.service.js';
+import { isTokenRevoked, issuedBeforePasswordChange } from '../services/auth.service.js';
 
 export const authenticate = asyncHandler(async (req, res, next) => {
   const header = req.headers.authorization;
@@ -24,6 +24,9 @@ export const authenticate = asyncHandler(async (req, res, next) => {
   const user = await User.findById(decoded.userId).lean();
   if (!user || !user.isActive) {
     throw new ApiError(401, 'INVALID_TOKEN', 'User not found');
+  }
+  if (issuedBeforePasswordChange(decoded, user)) {
+    throw new ApiError(401, 'INVALID_TOKEN', 'Your password was changed. Please sign in again.');
   }
 
   req.user = { _id: user._id, role: user.role, name: user.name, email: user.email };

@@ -194,6 +194,9 @@ export const refresh = asyncHandler(async (req, res) => {
 
   const user = await User.findById(decoded.userId).lean();
   if (!user || !user.isActive) throw new ApiError(401, 'INVALID_TOKEN', 'User not found');
+  if (authService.issuedBeforePasswordChange(decoded, user)) {
+    throw new ApiError(401, 'INVALID_TOKEN', 'Your password was changed. Please sign in again.');
+  }
 
   // Never hand a portal an access token for a different role — a stale legacy
   // cookie from another portal would otherwise silently take over this session.

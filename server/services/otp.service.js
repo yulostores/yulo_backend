@@ -81,6 +81,7 @@ const generateSixDigitCode = () => String(crypto.randomInt(0, 1_000_000)).padSta
 // still expires after five minutes, the rate limits still apply), so the app exercises the
 // real login path. Turn off by setting SMS_PROVIDER=2factor — no code change needed.
 const isBypass = env.SMS_PROVIDER === 'bypass';
+export const otpBypassActive = () => isBypass;
 
 if (isBypass) {
   logger.warn(

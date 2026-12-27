@@ -176,3 +176,7 @@ export const verifySellerToken = async (token, typ) => {
   if (await isTokenRevoked(decoded, token)) throw new ApiError(401, 'INVALID_TOKEN', 'Token has been revoked');
   return decoded;
 };
+
+/** A token issued before the user's last password change (decoded.iat is in seconds). */
+export const issuedBeforePasswordChange = (decoded, user) =>
+  Boolean(user?.passwordChangedAt) && decoded?.iat < Math.floor(new Date(user.passwordChangedAt).getTime() / 1000);
