@@ -87,7 +87,9 @@ const assertResetAvailable = () => {
 export const ownerForgotPasswordRequest = asyncHandler(async (req, res) => {
   assertResetAvailable();
   const { phone } = req.body;
-  const owner = await User.exists({ phone, role: 'restaurant_owner', isActive: true });
+  // `$ne: false`, not `true`: older accounts have no isActive stored at all (the schema default
+  // only fills it in when a document is read), and sign-in treats those as active too.
+  const owner = await User.exists({ phone, role: 'restaurant_owner', isActive: { $ne: false } });
   const sent = await requestOtp(phone, { scope: RESET_SCOPE, send: Boolean(owner) });
   sendSuccess(res, 200, 'If this number has a restaurant account, a code has been sent to it', {
     phone,
@@ -100,7 +102,7 @@ export const ownerForgotPasswordReset = asyncHandler(async (req, res) => {
   assertResetAvailable();
   const { phone, otp, newPassword } = req.body;
   await verifyOtp(phone, otp, { scope: RESET_SCOPE });
-  const user = await User.findOne({ phone, role: 'restaurant_owner', isActive: true });
+  const user = await User.findOne({ phone, role: 'restaurant_owner', isActive: { $ne: false } });
   // A code can only exist for an owner (none is sent otherwise), so this is a race at most.
   if (!user) throw new ApiError(400, 'OTP_INVALID', 'Invalid or expired code');
 

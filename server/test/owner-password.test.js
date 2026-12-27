@@ -1,6 +1,6 @@
 // Restaurant owner: forgot password (code to the login mobile → new password) and change
 // password while signed in. Either one signs out every other session. In-memory MongoDB and
-// Redis. The auth limiter allows 10 calls a minute per IP, so this file makes 9.
+// Redis. The auth limiter allows 10 calls a minute per IP, so this file makes 10.
 
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
@@ -93,6 +93,14 @@ test('forgot password: code to the owner mobile, new password, every old session
 
   const login = await srv.request('POST', '/api/owner/auth/login', { body: { phone: '9876543210', password: RESET } });
   assert.equal(login.status, 200);
+});
+
+test('forgot password: an older account with no isActive stored still gets a code (sign-in treats it as active)', async () => {
+  const legacy = await User.create({ name: 'Old Owner', email: 'old@test.local', phone: '9811111111', role: 'restaurant_owner' });
+  await User.collection.updateOne({ _id: legacy._id }, { $unset: { isActive: '' } });
+  const sent = await srv.request('POST', '/api/owner/auth/forgot-password/request', { body: { phone: '9811111111' } });
+  assert.equal(sent.status, 200);
+  assert.match(sent.body.data.devOtp ?? '', /^\d{6}$/, 'a code was issued for the legacy owner');
 });
 
 test('change password: needs the current one, must differ, keeps this session and ends the others', async () => {
