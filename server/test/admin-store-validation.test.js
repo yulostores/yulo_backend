@@ -33,22 +33,12 @@ beforeEach(async () => {
   ({ restaurant } = await makeRestaurant());
 });
 
-test('a negative or too-large delivery radius is refused; a valid one saves', async () => {
-  for (const radiusKm of [-3, 26]) {
-    const res = await patch('', { delivery: { radiusKm } });
-    assert.equal(res.status, 400, `radius ${radiusKm}`);
-    assert.equal(res.body.code, 'VALIDATION_ERROR');
-  }
-  const res = await patch('', { delivery: { radiusKm: 6, baseCharge: 20 } });
+test('delivery settings are no longer stored: a delivery object sent by an old client is ignored', async () => {
+  const res = await patch('', { delivery: { radiusKm: 6, baseCharge: 20 }, description: 'Still saves' });
   assert.equal(res.status, 200);
-  assert.equal((await Restaurant.findById(restaurant._id).lean()).delivery.radiusKm, 6);
-});
-
-test('negative charges and impossible minutes are refused', async () => {
-  for (const delivery of [{ baseCharge: -1 }, { freeThreshold: -10 }, { estimatedMinutes: 1441 }, { estimatedMinutes: 12.5 }]) {
-    const res = await patch('', { delivery });
-    assert.equal(res.status, 400, JSON.stringify(delivery));
-  }
+  const saved = await Restaurant.findById(restaurant._id).lean();
+  assert.equal(saved.delivery, undefined);
+  assert.equal(saved.description, 'Still saves');
 });
 
 test('opening hours must be real days and times', async () => {
@@ -105,7 +95,7 @@ test('a removed store leaves the list and its counts, and is still found under s
 });
 
 test('admin actions never stamp ownerEditedAt; the owner editing their store does', async () => {
-  await patch('', { delivery: { radiusKm: 4 } });
+  await patch('', { description: 'Edited by admin' });
   assert.equal((await Restaurant.findById(restaurant._id).lean()).ownerEditedAt, undefined);
 });
 

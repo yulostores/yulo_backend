@@ -42,6 +42,7 @@ import { recordOrderEarning, recordBillSettlement, recordRefundGatewayFee } from
 import { generateWeeklySettlements, previousWeekStart } from '../services/settlement.service.js';
 import { hashPassword } from '../services/auth.service.js';
 import { encryptField } from '../utils/fieldEncryption.js';
+import { legacyFreeDelivery } from '../test-utils/legacyCharges.mjs';
 
 const DEMO_EMAIL = 'demo-owner@yulo.local';
 const DEMO_PASSWORD = 'DemoOwner@123';
@@ -149,13 +150,13 @@ const run = async () => {
   const item = [{ menuItemId: thali._id, name: thali.name, price: 300, quantity: 1 }];
 
   const deliveryOrder = async ({ free = false, when, fields = {} }) => {
-    const charges = computeCustomerCharges({
+    const charges = legacyFreeDelivery(free, computeCustomerCharges({
       orderType: 'delivery',
       foodSubtotalPaise: 30000,
-      restaurant: { gstRegistered: true, delivery: free ? { freeThreshold: 100 } : {} },
+      restaurant: { gstRegistered: true },
       distanceKm: 1,
       settings: pdfPricing,
-    });
+    }));
     return Order.create({
       restaurantId: restaurant._id,
       type: 'delivery',

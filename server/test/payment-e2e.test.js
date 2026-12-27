@@ -193,16 +193,19 @@ test('Case 1 — delivery ₹357: paid online, accepted, cooked, delivered by th
   assert.equal(rider.basePay, 20, 'under 2 km → base pay only');
 });
 
-test('Case 2 — free delivery ₹327: the restaurant bears the ₹30', async () => {
-  await Restaurant.updateOne({ _id: restaurant._id }, { $set: { 'delivery.freeThreshold': 250 } });
-  ids.case2 = await checkoutAndPay({ fee: 1042, tax: 159 });
-  assert.equal((await Order.findById(ids.case2).lean()).grandTotal, 327);
+// Restaurants can no longer offer "free delivery above ₹X" (the customer always pays delivery),
+// so this second delivery order is paid in full like Case 1. Old restaurant-paid orders are
+// covered by settlement-math / settlements tests (test-utils/legacyCharges.mjs).
+test('Case 2 — a second delivery ₹357: the customer pays the delivery too', async () => {
+  ids.case2 = await checkoutAndPay({ fee: 1138, tax: 174 });
+  const order = await Order.findById(ids.case2).lean();
+  assert.equal(order.grandTotal, 357);
+  assert.equal(order.charges.delivery.paidBy, 'customer');
   await accept(ids.case2);
   await chef(ids.case2, 'preparing');
   await chef(ids.case2, 'ready');
   await riderDelivers(ids.case2);
-  assert.equal((await RestaurantLedgerEntry.findOne({ orderId: ids.case2 }).lean()).amountPaise, 27355);
-  await Restaurant.updateOne({ _id: restaurant._id }, { $unset: { 'delivery.freeThreshold': 1 } });
+  assert.equal((await RestaurantLedgerEntry.findOne({ orderId: ids.case2 }).lean()).amountPaise, 30250);
 });
 
 test('Case 3 — dine-in ₹327 paid online by the guest from the QR menu', async () => {
@@ -253,7 +256,7 @@ test('Cancel — customer cancels after preparation started: no refund, the rest
 });
 
 test('Settlement — the week sums to the PDF nets minus the refund fee; margins and rider pay add up; approved and paid by bank file', async () => {
-  const expectedNet = 30250 + 27355 + 30355 - 1242 - 1138 + 30250;
+  const expectedNet = 30250 + 30250 + 30355 - 1242 - 1138 + 30250;
 
   // The orders were delivered this week; a week is only approved once it is over — move the
   // settlement clock past it.
@@ -272,17 +275,17 @@ test('Settlement — the week sums to the PDF nets minus the refund fee; margins
   const t = detail.settlement.totals;
   assert.equal(detail.settlement.entryCount, 6);
   assert.equal(t.netPayable, expectedNet);
-  assert.equal(t.grossCustomerPaid, 35700 + 32700 + 32700 + 35700);
+  assert.equal(t.grossCustomerPaid, 35700 + 35700 + 32700 + 35700);
   assert.equal(t.yuloMoneyPlatformFee, 4 * 1200);
-  assert.equal(t.yuloMoneyDelivery, 3000 + 3000, 'case 1 and the cancelled order');
-  assert.equal(t.restaurantBorneDelivery, 3000, 'case 2');
-  assert.equal(t.settlementCharge.total, 1250 + 1145 + 1145 + 1250);
+  assert.equal(t.yuloMoneyDelivery, 3000 + 3000 + 3000, 'cases 1 and 2 and the cancelled order');
+  assert.equal(t.restaurantBorneDelivery, 0, 'the customer paid every delivery');
+  assert.equal(t.settlementCharge.total, 1250 + 1250 + 1145 + 1250);
   assert.equal(t.counterPlatformFees, 1242);
   assert.equal(t.refundGatewayFees, 1138);
   assert.equal(detail.settlement.status, 'draft');
 
   // Admin-only: Razorpay's actual fees on the paid-in money, Yulo's margin on the 3.5 %, rider pay.
-  const fees = 1138 + 1042 + 1042 + 1138;
+  const fees = 1138 + 1138 + 1042 + 1138;
   assert.equal(detail.platformTotals.gatewayFees, fees);
   // Margin = the 3.5 % on online money minus Razorpay's fees on it, plus the 3.5 % on the cash
   // bill's platform fee (₹0.42 — no gateway fee against it; that charge sits inside

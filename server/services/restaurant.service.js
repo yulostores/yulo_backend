@@ -3,7 +3,6 @@ import Restaurant from '../models/Restaurant.js';
 import {
   DELIVERS_TO_PIN_EXPR,
   DISCOVERY_RADIUS_KM,
-  EFFECTIVE_RADIUS_KM_EXPR,
 } from '../config/delivery.config.js';
 import {
   PUBLIC_RESTAURANT_FILTER,
@@ -55,16 +54,14 @@ export const discoveryStages = (point, extraFilter = {}) => [
   },
 ];
 
-// DELIVERY: the narrower "can this restaurant actually bring food here" rule — discovery,
-// plus each restaurant's own zone. Used by /api/geo/serviceability, which answers "will
+// DELIVERY: "can this restaurant actually bring food here" — the platform delivery radius
+// (config/delivery.config.js; restaurants no longer set their own). Used by /api/geo/serviceability, which answers "will
 // anything deliver to this address?" and must not count a restaurant the customer can see
 // but cannot order from.
 export const serviceableStages = (point, extraFilter = {}) => [
   ...discoveryStages(point, extraFilter),
   {
-    $match: {
-      $expr: { $lte: ['$distanceMeters', { $multiply: [EFFECTIVE_RADIUS_KM_EXPR, 1000] }] },
-    },
+    $match: { $expr: DELIVERS_TO_PIN_EXPR },
   },
 ];
 

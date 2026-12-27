@@ -13,7 +13,6 @@ import { geocodeAddress, resolveRestaurantCoordinates } from '../../services/geo
 import { STORE_STATUSES, shapeCounts } from '../../services/adminStats.service.js';
 import { setRestaurantLiveActivity } from '../../services/liveActivityAccess.service.js';
 import { isLiveActivityEnabled } from '../../config/liveActivity.config.js';
-import { DELIVERY_FIELDS } from '../../config/storeSettings.config.js';
 import { normalizeIndianPhone } from '../../utils/phone.js';
 import {
   effectiveField,
@@ -30,7 +29,6 @@ const UPDATABLE_FIELDS = [
   'category',
   'cuisineTypes',
   'address',
-  'delivery',
   'settings',
   'plan',
   'operatingHours',
@@ -114,21 +112,6 @@ const createSchema = z.object({
   // [longitude, latitude], each inside its real range.
   location: z
     .object({ coordinates: z.tuple([z.number().min(-180).max(180), z.number().min(-90).max(90)]) })
-    .optional(),
-  // The same bounds the owner's own delivery form is held to (config/storeSettings.config.js)
-  // — a negative radius used to be saved here and then read as "unset", i.e. the full 25 km.
-  delivery: z
-    .object(
-      Object.fromEntries(
-        DELIVERY_FIELDS.map((field) => {
-          let schema = z.number();
-          if (field.integer) schema = schema.int();
-          if (field.min !== undefined) schema = schema.min(field.min);
-          if (field.max !== undefined) schema = schema.max(field.max);
-          return [field.path.split('.').pop(), schema.optional()];
-        })
-      )
-    )
     .optional(),
   settings: z.record(z.any()).optional(),
   // HHMM integers, matching Restaurant.operatingHours (900 = 09:00).
@@ -387,15 +370,13 @@ export const update = asyncHandler(async (req, res) => {
     if (req.body[field] !== undefined) data[field] = req.body[field];
   }
 
-  // Held to the same rules as creating a store: delivery fields in range (a negative radius
-  // used to be saved, then read as "unset" — the full 25 km) and well-formed opening hours.
-  for (const field of ['delivery', 'operatingHours']) {
-    if (data[field] === undefined) continue;
-    const checked = createSchema.shape[field].safeParse(data[field]);
+  // Held to the same rules as creating a store: well-formed opening hours.
+  if (data.operatingHours !== undefined) {
+    const checked = createSchema.shape.operatingHours.safeParse(data.operatingHours);
     if (!checked.success) {
-      throw new ApiError(400, 'VALIDATION_ERROR', `Invalid ${field === 'delivery' ? 'delivery charges' : 'opening hours'}`, checked.error.flatten());
+      throw new ApiError(400, 'VALIDATION_ERROR', 'Invalid opening hours', checked.error.flatten());
     }
-    data[field] = checked.data;
+    data.operatingHours = checked.data;
   }
 
   // The fields an admin types by hand, against the same rules as the owner's store settings

@@ -16,7 +16,6 @@
 // of options in sync with this file.
 
 import { ALLOWED_IMAGE_MIME_TYPES } from '../middleware/upload.js';
-import { MAX_DELIVERY_RADIUS_KM } from './delivery.config.js';
 
 // Indian company classifications — from company law, not from our data, so there is no
 // collection to derive them from (unlike cuisines, see controllers/cuisine.controller.js).
@@ -59,8 +58,6 @@ export const GSTIN_PATTERN = '^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$';
 // anything that isn't one ("javascript:…", free text) is refused.
 const WEBSITE_PATTERN = '^(https?://)?[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+(:[0-9]{1,5})?([/?#][^\\s]*)?$';
 // Delivery money is in rupees; past these it is a typo, not a price.
-export const MAX_DELIVERY_CHARGE = 1000;
-export const MAX_FREE_DELIVERY_THRESHOLD = 100000;
 
 // Every field the store-settings screen edits, addressed by its path in the PATCH payload
 // (which is also its path on the Restaurant document). `section` is the card it sits in;
@@ -349,53 +346,6 @@ export const STORE_SETTINGS_FIELDS = [
     help: 'Turn on if this restaurant is registered for GST. Food GST is then charged on its orders, and the GST number becomes mandatory.',
   },
 
-  // ── Delivery logistics. The zod schema on PATCH /settings/delivery is built from these
-  // same bounds — see routes/owner/settings.routes.js.
-  {
-    path: 'delivery.radiusKm',
-    label: 'Radius (km)',
-    section: 'delivery',
-    type: 'number',
-    required: false,
-    min: 0,
-    // The platform ceiling itself, not the 100 this used to allow. Accepting a number the
-    // platform then silently clamps is worse than rejecting it: an owner who saved 50 km
-    // believed they were reaching 50 km, saw the value persisted, and had no way to learn
-    // that everything past the ceiling was never served.
-    max: MAX_DELIVERY_RADIUS_KM,
-    step: 0.5,
-    help: `How far you will actually deliver, up to ${MAX_DELIVERY_RADIUS_KM} km. Leave it blank to deliver anywhere customers can see you; they can see you up to ${MAX_DELIVERY_RADIUS_KM} km away either way.`,
-  },
-  {
-    path: 'delivery.baseCharge',
-    label: 'Base Charge (₹)',
-    section: 'delivery',
-    type: 'number',
-    required: false,
-    min: 0,
-    max: MAX_DELIVERY_CHARGE,
-  },
-  {
-    path: 'delivery.freeThreshold',
-    label: 'Free Delivery Above (₹)',
-    section: 'delivery',
-    type: 'number',
-    required: false,
-    min: 0,
-    max: MAX_FREE_DELIVERY_THRESHOLD,
-    placeholder: 'Leave blank for none',
-  },
-  {
-    path: 'delivery.estimatedMinutes',
-    label: 'Estimated Time (min)',
-    section: 'delivery',
-    type: 'number',
-    required: false,
-    min: 0,
-    max: 24 * 60,
-    integer: true,
-  },
-
   // ── Dine-in billing.
   {
     path: 'settings.serviceChargeAmount',
@@ -430,7 +380,6 @@ export const STORE_SETTINGS_FIELDS = [
   },
 ];
 
-export const DELIVERY_FIELDS = STORE_SETTINGS_FIELDS.filter((f) => f.section === 'delivery');
 
 const fieldsByPath = new Map(STORE_SETTINGS_FIELDS.map((f) => [f.path, f]));
 export const getStoreSettingsField = (path) => fieldsByPath.get(path);

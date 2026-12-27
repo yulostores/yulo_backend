@@ -287,7 +287,7 @@ const attachLineImages = async (items) => {
 const loadRestaurantSummary = async (restaurantId) => {
   if (!restaurantId) return null;
   const r = await Restaurant.findById(restaurantId)
-    .select('name logo coverImage bannerImage isPureVeg delivery location gstRegistered')
+    .select('name logo coverImage bannerImage isPureVeg location gstRegistered')
     .lean();
   if (!r) return null;
   return {
@@ -296,7 +296,6 @@ const loadRestaurantSummary = async (restaurantId) => {
     image: r.logo || r.coverImage || r.bannerImage || null,
     isPureVeg: Boolean(r.isPureVeg),
     // kept on the object only so computeBill can reuse them; stripped before response
-    delivery: r.delivery,
     location: r.location,
     gstRegistered: r.gstRegistered,
   };
@@ -316,11 +315,10 @@ const buildCartResponse = async (cart) => {
   const bill = await computeBill(
     plainCart,
     restaurant
-      ? { delivery: restaurant.delivery, location: restaurant.location, gstRegistered: restaurant.gstRegistered }
+      ? { location: restaurant.location, gstRegistered: restaurant.gstRegistered }
       : undefined
   );
   if (restaurant) {
-    delete restaurant.delivery;
     delete restaurant.location;
     delete restaurant.gstRegistered;
   }

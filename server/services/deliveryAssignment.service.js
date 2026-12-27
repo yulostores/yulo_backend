@@ -359,7 +359,7 @@ export const autoAssign = async (order) => {
     return null;
   }
 
-  const restaurant = await Restaurant.findById(order.restaurantId).select('location delivery.radiusKm').lean();
+  const restaurant = await Restaurant.findById(order.restaurantId).select('location').lean();
 
   // Strictly veg-fleet-only while still 'searching' — once the customer (or the
   // auto-extend sweep, which never does this itself) explicitly relaxes it via

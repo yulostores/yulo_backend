@@ -155,15 +155,15 @@ test('checkout with a tip: summary total + tip, tip frozen as its own line', asy
   assert.equal(order.charges.lines.find((l) => l.key === 'tip').amountPaise, 2000);
 });
 
-test('free-delivery threshold: customer pays no delivery; restaurant-paid delivery recorded', async () => {
-  await Restaurant.updateOne({ _id: restaurant._id }, { $set: { 'delivery.freeThreshold': 250 } });
+test('a leftover free-delivery value on the restaurant is ignored: the customer pays delivery', async () => {
+  await Restaurant.collection.updateOne({ _id: restaurant._id }, { $set: { 'delivery.freeThreshold': 250 } });
   const placed = await placeOnline();
   assert.equal(placed.status, 201, JSON.stringify(placed.body));
   const order = await Order.findById(placed.body.data.orderId).lean();
-  assert.equal(order.charges.delivery.paidBy, 'restaurant');
-  assert.equal(order.charges.delivery.total, 1038);
-  assert.equal(order.deliveryFee, 0);
-  assert.equal(order.grandTotal, 327);
+  assert.equal(order.charges.delivery.paidBy, 'customer');
+  assert.equal(order.deliveryFee, order.charges.delivery.customerPays / 100);
+  assert.ok(order.deliveryFee > 0);
+  await Restaurant.collection.updateOne({ _id: restaurant._id }, { $unset: { delivery: '' } });
 });
 
 test('non-GST restaurant: no food GST on the order', async () => {

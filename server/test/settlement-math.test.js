@@ -11,6 +11,7 @@ import {
   chargesFromLegacyOrder,
 } from '../services/settlementMath.service.js';
 import { weekBounds } from '../utils/week.js';
+import { legacyFreeDelivery } from '../test-utils/legacyCharges.mjs';
 
 const SETTINGS = Object.freeze({
   _id: 'v1',
@@ -50,8 +51,8 @@ test('PDF row 1 — delivery, customer pays delivery: ₹357 → restaurant ₹3
   assert.equal(l.restaurantNet, 30250);
 });
 
-test('PDF row 2 — free delivery, restaurant bears ₹30: ₹327 → restaurant ₹273.55', () => {
-  const l = line(charges({ restaurant: { gstRegistered: true, delivery: { freeThreshold: 100 } } }));
+test('PDF row 2 — an OLD free-delivery order, restaurant bore ₹30: ₹327 → restaurant ₹273.55', () => {
+  const l = line(legacyFreeDelivery(true, charges()));
   assert.equal(l.customerPaid, 32700);
   assert.deepEqual(l.yuloMoney, { platformFee: 1200, deliveryCharge: 0 });
   assert.equal(l.restaurantBorneDelivery, 3000);

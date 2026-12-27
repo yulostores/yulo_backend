@@ -21,6 +21,7 @@ const { default: RestaurantLedgerEntry } = await import('../models/RestaurantLed
 const { default: RestaurantSettlement } = await import('../models/RestaurantSettlement.js');
 const { default: SupportTicket } = await import('../models/SupportTicket.js');
 const { generateTokens } = await import('../services/auth.service.js');
+const { legacyFreeDelivery } = await import('../test-utils/legacyCharges.mjs');
 
 const WEEK = new Date('2026-10-07T06:00:00Z'); // week of Mon 5 Oct 2026 (IST)
 const WEEK_START = new Date('2026-10-04T18:30:00.000Z');
@@ -58,13 +59,13 @@ const account = (last4) => ({
 
 // A delivered online order and its ledger row, in the week of 5 Oct (already cleared).
 const earning = async (restaurant, { free = false } = {}) => {
-  const charges = computeCustomerCharges({
+  const charges = legacyFreeDelivery(free, computeCustomerCharges({
     orderType: 'delivery',
     foodSubtotalPaise: 30000,
-    restaurant: { gstRegistered: true, delivery: free ? { freeThreshold: 100 } : {} },
+    restaurant: { gstRegistered: true },
     distanceKm: 1,
     settings,
-  });
+  }));
   const order = await Order.create({
     restaurantId: restaurant._id,
     type: 'delivery',

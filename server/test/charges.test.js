@@ -4,6 +4,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { legacyFreeDelivery } from '../test-utils/legacyCharges.mjs';
 import {
   computeCustomerCharges,
   resolveDeliveryDistance,
@@ -49,8 +50,15 @@ test('PDF Case 1 — delivery: ₹300 food + ₹15 GST + ₹30 delivery + ₹12 
   assert.equal(c.settingsVersionId, 'settings-v1');
 });
 
-test('PDF Case 2 — free delivery: customer pays ₹327, restaurant bears the ₹30', () => {
-  const c = price({ restaurant: { gstRegistered: true, delivery: { freeThreshold: 299 } } });
+test('the customer always pays delivery: a leftover "free delivery above" value on a restaurant is ignored', () => {
+  const c = price({ restaurant: { gstRegistered: true, delivery: { freeThreshold: 100 } } });
+  assert.equal(c.delivery.paidBy, 'customer');
+  assert.equal(c.delivery.customerPays, 3000);
+  assert.equal(c.grandTotal, 35700);
+});
+
+test('PDF Case 2 — an OLD free-delivery order: customer paid ₹327, restaurant bore the ₹30', () => {
+  const c = legacyFreeDelivery(true, price());
   assert.equal(c.delivery.paidBy, 'restaurant');
   assert.equal(c.delivery.customerPays, 0);
   assert.equal(c.delivery.total, 3000, 'the charge still exists — the restaurant pays it');
@@ -59,12 +67,6 @@ test('PDF Case 2 — free delivery: customer pays ₹327, restaurant bears the �
   const line = c.lines.find((l) => l.key === 'delivery_fee');
   assert.equal(line.amountPaise, 0);
   assert.equal(line.sublabel, 'Free delivery');
-});
-
-test('free-delivery threshold not met → customer pays delivery', () => {
-  const c = price({ restaurant: { gstRegistered: true, delivery: { freeThreshold: 500 } } });
-  assert.equal(c.delivery.paidBy, 'customer');
-  assert.equal(c.grandTotal, 35700);
 });
 
 test('PDF Case 3 — dine-in: ₹300 + ₹15 GST + ₹12 platform = ₹327, no delivery', () => {
@@ -196,26 +198,25 @@ test('rejects non-integer or negative amounts', () => {
 // ── Delivery zone ─────────────────────────────────────────────────────────────
 
 test('resolveDeliveryDistance: located & inside the zone → distance, no issue', () => {
-  const restaurant = { location: { coordinates: [77.59, 12.97] }, delivery: { radiusKm: 5 } };
+  const restaurant = { location: { coordinates: [77.59, 12.97] } };
   const { distanceKm, issue } = resolveDeliveryDistance(restaurant, [77.6, 12.97]);
   assert.equal(issue, null);
   assert.ok(distanceKm > 1 && distanceKm < 1.2);
 });
 
-test('resolveDeliveryDistance: outside the restaurant\'s own radius → OUT_OF_DELIVERY_RANGE', () => {
-  const restaurant = { location: { coordinates: [77.59, 12.97] }, delivery: { radiusKm: 5 } };
-  assert.equal(resolveDeliveryDistance(restaurant, [77.7, 12.97]).issue, 'OUT_OF_DELIVERY_RANGE');
-  // No radius set → the 25 km platform default.
-  const open = { location: { coordinates: [77.59, 12.97] }, delivery: {} };
-  assert.equal(resolveDeliveryDistance(open, [77.7, 12.97]).issue, null);
-  assert.equal(resolveDeliveryDistance(open, [78.0, 12.97]).issue, 'OUT_OF_DELIVERY_RANGE');
+test('resolveDeliveryDistance: one 25 km platform radius for every restaurant; an old saved radius is ignored', () => {
+  const restaurant = { location: { coordinates: [77.59, 12.97] } };
+  assert.equal(resolveDeliveryDistance(restaurant, [77.7, 12.97]).issue, null, '~12 km is inside');
+  assert.equal(resolveDeliveryDistance(restaurant, [78.0, 12.97]).issue, 'OUT_OF_DELIVERY_RANGE', '~44 km is outside');
+  const leftover = { location: { coordinates: [77.59, 12.97] }, delivery: { radiusKm: 5 } };
+  assert.equal(resolveDeliveryDistance(leftover, [77.7, 12.97]).issue, null);
 });
 
 test('resolveDeliveryDistance: unlocated address / restaurant', () => {
-  const restaurant = { location: { coordinates: [77.59, 12.97] }, delivery: {} };
+  const restaurant = { location: { coordinates: [77.59, 12.97] } };
   assert.equal(resolveDeliveryDistance(restaurant, null).issue, 'ADDRESS_NOT_LOCATED');
   assert.equal(resolveDeliveryDistance(restaurant, []).issue, 'ADDRESS_NOT_LOCATED');
-  assert.equal(resolveDeliveryDistance({ delivery: {} }, [77.6, 12.97]).issue, 'RESTAURANT_NOT_LOCATED');
+  assert.equal(resolveDeliveryDistance({}, [77.6, 12.97]).issue, 'RESTAURANT_NOT_LOCATED');
 });
 
 // Nov 2026: only the platform fee carries 18 % GST; the delivery charge and settlement charge 5 %.

@@ -68,7 +68,7 @@ export const maskPhone = (phone) => {
   return `${prefix}XXXXXX${last4}`;
 };
 
-// Assumed kitchen time when a restaurant has not configured `delivery.estimatedMinutes`. Only
+// Assumed kitchen time, the same for every restaurant (they no longer set their own). Only
 // ever used to decide how much prep is LEFT, which is then clamped at zero — so an over-generous
 // default can delay an ETA but can never invent a journey shorter than the road allows.
 const DEFAULT_PREP_MINUTES = 18;
@@ -76,10 +76,10 @@ const DEFAULT_PREP_MINUTES = 18;
 // Prep is counted from when the kitchen accepted, not from checkout: an order sitting unconfirmed
 // has not started cooking, so counting from `createdAt` would quietly burn down an ETA while
 // nothing was actually happening.
-const remainingPrepMinutes = (order, restaurant) => {
+const remainingPrepMinutes = (order) => {
   if (['ready', 'out_for_delivery', 'delivered'].includes(order.status)) return 0;
 
-  const totalPrep = restaurant?.delivery?.estimatedMinutes ?? DEFAULT_PREP_MINUTES;
+  const totalPrep = DEFAULT_PREP_MINUTES;
   // Still waiting for the restaurant to accept: nothing is cooking yet, so the whole prep
   // time is still ahead. Falling through to `createdAt` here would count the minutes the
   // order spent waiting for approval as minutes of cooking.
@@ -133,7 +133,7 @@ async function buildEtaAndRoute(order, restaurant, partner) {
   }
 
   const twoLeg = await getTwoLegEta(partnerCoords, restaurantCoords, customerCoords, {
-    remainingPrepMinutes: remainingPrepMinutes(order, restaurant),
+    remainingPrepMinutes: remainingPrepMinutes(order),
     cacheKey: `order:${order._id}`,
   });
   if (!twoLeg) return { etaMinutes: null, route: null, etaSource: null };
@@ -152,7 +152,7 @@ export const getOrderTracking = async (orderId, userId) => {
   }
 
   const restaurant = await Restaurant.findById(order.restaurantId)
-    .select('name avgRating phone location delivery.estimatedMinutes')
+    .select('name avgRating phone location')
     .lean();
 
   const partnerId = order.deliveryAssignment?.partnerId;

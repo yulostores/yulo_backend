@@ -24,9 +24,9 @@
 //   tip        passed through untouched; 100 % to the rider.
 //   round-off  the payable total is rounded to the nearest rupee; the difference is a line.
 
-import { percentOf, splitInclusiveGst, roundToRupee, toPaise, toRupees } from '../utils/money.js';
+import { percentOf, splitInclusiveGst, roundToRupee, toRupees } from '../utils/money.js';
 import { haversineKm } from './geo.service.js';
-import { effectiveDeliveryRadiusKm } from '../config/delivery.config.js';
+import { DELIVERY_RADIUS_KM } from '../config/delivery.config.js';
 import { ApiError } from '../utils/ApiError.js';
 
 // The most a customer may tip on one order (₹500). Guards against a typo or a tampered client
@@ -57,7 +57,7 @@ export const resolveDeliveryDistance = (restaurant, dropCoordinates) => {
   if (!isUsablePair(origin)) return { distanceKm: null, issue: 'RESTAURANT_NOT_LOCATED' };
 
   const distanceKm = haversineKm(origin, dropCoordinates);
-  if (distanceKm > effectiveDeliveryRadiusKm(restaurant.delivery)) {
+  if (distanceKm > DELIVERY_RADIUS_KM) {
     return { distanceKm, issue: 'OUT_OF_DELIVERY_RANGE' };
   }
   return { distanceKm, issue: null };
@@ -75,7 +75,7 @@ export const DELIVERY_ISSUE_MESSAGES = {
  * @param {'delivery'|'takeaway'|'dine_in'} args.orderType
  * @param {number}  args.foodSubtotalPaise   food at menu prices after item markdowns, before discount
  * @param {number}  [args.discountPaise=0]   order/bill discount, taken off the food
- * @param {object}  args.restaurant          needs gstRegistered and delivery.freeThreshold (rupees)
+ * @param {object}  args.restaurant          needs gstRegistered
  * @param {number|null} [args.distanceKm]    delivery only; null = not known yet (preview)
  * @param {number}  [args.tipPaise=0]
  * @param {number}  [args.serviceChargePaise=0]  dine-in service charge, restaurant income, no GST added here
@@ -152,10 +152,9 @@ export const computeCustomerCharges = ({
       const chargedKm = roundUpKm(distanceKm, settings.deliveryDistanceRounding);
       const base = Math.max(settings.deliveryMinCharge, Math.round(settings.deliveryPerKmRate * chargedKm));
       const gst = percentOf(base, settings.serviceGstPercent);
-      const freeThreshold = restaurant?.delivery?.freeThreshold;
-      // Compared against the food at menu prices (before the discount), as the threshold has
-      // always been — "free delivery above ₹X" is about the size of the order.
-      const isFree = freeThreshold != null && foodSubtotalPaise >= toPaise(Number(freeThreshold));
+      // The customer always pays it. (Restaurants could once set "free delivery above ₹X" and
+      // pay it themselves; that setting is gone. Old orders keep paidBy 'restaurant' in their
+      // stored charges, and settlement code still reads it.)
       delivery = {
         pending: false,
         distanceKm: chargedKm,
@@ -165,8 +164,8 @@ export const computeCustomerCharges = ({
         base,
         gst,
         total: base + gst,
-        paidBy: isFree ? 'restaurant' : 'customer',
-        customerPays: isFree ? 0 : base + gst,
+        paidBy: 'customer',
+        customerPays: base + gst,
       };
     }
   }

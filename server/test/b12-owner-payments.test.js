@@ -21,6 +21,7 @@ const { default: Bill } = await import('../models/Bill.js');
 const { default: RestaurantLedgerEntry } = await import('../models/RestaurantLedgerEntry.js');
 const { default: RestaurantSettlement } = await import('../models/RestaurantSettlement.js');
 const { generateTokens } = await import('../services/auth.service.js');
+const { legacyFreeDelivery } = await import('../test-utils/legacyCharges.mjs');
 
 const WEEK = new Date('2026-10-07T06:00:00Z'); // inside the IST week Mon 5 – Sun 11 Oct 2026
 const CLOCK = new Date('2026-10-20T06:00:00Z'); // settlement clock: that week has ended
@@ -62,13 +63,13 @@ const account = (last4) => ({
 // The PDF's delivery cases exactly: ₹30 delivery (₹25.42 + ₹4.58 GST) — no distance prices to
 // ₹30 at ₹8/km + GST, so the frozen breakdown's delivery is set to the PDF's figures.
 const deliveryCharges = ({ free = false } = {}) => {
-  const c = computeCustomerCharges({
+  const c = legacyFreeDelivery(free, computeCustomerCharges({
     orderType: 'delivery',
     foodSubtotalPaise: 30000,
-    restaurant: { gstRegistered: true, delivery: free ? { freeThreshold: 100 } : {} },
+    restaurant: { gstRegistered: true },
     distanceKm: 1,
     settings,
-  });
+  }));
   const delivery = { ...c.delivery, base: 2542, gst: 458, total: 3000, customerPays: free ? 0 : 3000 };
   const grandTotal = free ? 32700 : 35700;
   return { ...c, delivery, roundOff: 0, grandTotal, lines: c.lines.map((l) => (l.key === 'grand_total' ? { ...l, amountPaise: grandTotal } : l)) };

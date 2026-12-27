@@ -106,10 +106,9 @@ describe('store settings: every changed field is checked, untouched legacy value
     assert.ok(res.body.details.fieldErrors.email);
   });
 
-  test('delivery money has a ceiling', async () => {
-    assert.equal((await call('PATCH', '/settings/delivery', { baseCharge: 1e12 })).status, 400);
-    assert.equal((await call('PATCH', '/settings/delivery', { freeThreshold: 1e9 })).status, 400);
-    assert.equal((await call('PATCH', '/settings/delivery', { baseCharge: 30, radiusKm: 5 })).status, 200);
+  test('restaurants no longer set delivery: the delivery settings endpoint is gone', async () => {
+    assert.equal((await call('PATCH', '/settings/delivery', { baseCharge: 30, radiusKm: 5 })).status, 404);
+    assert.equal((await call('GET', '/settings/delivery')).status, 404);
   });
 });
 

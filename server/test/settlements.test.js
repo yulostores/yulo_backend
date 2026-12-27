@@ -22,6 +22,7 @@ const { default: RestaurantSettlement } = await import('../models/RestaurantSett
 const { default: AdminActivityLog } = await import('../models/AdminActivityLog.js');
 const { default: mongoose } = await import('mongoose');
 const { generateTokens } = await import('../services/auth.service.js');
+const { legacyFreeDelivery } = await import('../test-utils/legacyCharges.mjs');
 
 let mongo;
 let srv;
@@ -65,13 +66,13 @@ const as = (user, role) => ({ authorization: `Bearer ${generateTokens(user._id, 
 const PDF = { deliveryPerKmRate: 2542, deliveryMinCharge: 0, deliveryDistanceRounding: 0.1 };
 const lineFor = async ({ orderType = 'delivery', free = false, channel = 'online', fee = 0 }) => {
   const settings = { ...(await getActiveSettings()), ...PDF };
-  const charges = computeCustomerCharges({
+  const charges = legacyFreeDelivery(free, computeCustomerCharges({
     orderType,
     foodSubtotalPaise: 30000,
-    restaurant: { gstRegistered: true, delivery: free ? { freeThreshold: 100 } : {} },
+    restaurant: { gstRegistered: true },
     distanceKm: orderType === 'delivery' ? 1 : null,
     settings,
-  });
+  }));
   return computeRestaurantSettlementLine({ charges, paymentChannel: channel, razorpayFeePaise: fee, settings });
 };
 

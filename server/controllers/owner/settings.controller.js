@@ -35,11 +35,11 @@ const sameSavedValue = (field, saved, sent) => {
   return norm(saved) === norm(sent);
 };
 
-// The fields PATCH /settings writes — delivery has its own endpoint, the brand images ride
+// The fields PATCH /settings writes — the brand images ride
 // along as files.
 const SETTINGS_FORM_PATHS = STORE_SETTINGS_FIELDS
   .map((f) => f.path)
-  .filter((path) => !path.startsWith('delivery.') && path !== 'logo' && path !== 'bannerImage');
+  .filter((path) => path !== 'logo' && path !== 'bannerImage');
 
 const invalidateRestaurantCache = (restaurantId) =>
   cacheService.invalidate(`cache:restaurant:${restaurantId}`);
@@ -368,22 +368,4 @@ export const updateHours = asyncHandler(async (req, res) => {
   );
   await invalidateRestaurantCache(req.restaurant._id);
   sendSuccess(res, 200, 'Operating hours updated', { operatingHours: updated.operatingHours });
-});
-
-export const getDelivery = asyncHandler(async (req, res) => {
-  sendSuccess(res, 200, 'Delivery config', { delivery: req.restaurant.delivery });
-});
-
-// Replaces the whole `delivery` sub-object rather than merging, so omitting a key clears
-// it — that is how the owner portal removes a free-delivery threshold. Ranges are checked
-// by the route's zod schema.
-export const updateDelivery = asyncHandler(async (req, res) => {
-  const { radiusKm, baseCharge, freeThreshold, estimatedMinutes } = req.body;
-  const updated = await Restaurant.findByIdAndUpdate(
-    req.restaurant._id,
-    { $set: { delivery: { radiusKm, baseCharge, freeThreshold, estimatedMinutes } } },
-    { new: true }
-  );
-  await invalidateRestaurantCache(req.restaurant._id);
-  sendSuccess(res, 200, 'Delivery config updated', { delivery: updated.delivery });
 });
