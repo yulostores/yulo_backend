@@ -87,12 +87,13 @@ export const attachClaim = async (billId, details) => {
 
 /**
  * The customer account a guest's coupons go to: the one with that mobile number, or a new one.
- * null when the number belongs to a non-customer account (owner, admin) or a deactivated one.
+ * null when that customer account is deactivated. (A restaurant owner account on the same number
+ * is a separate account and is never used here.)
  */
 export const resolveClaimCustomer = async (claim) => {
   const phone = normalizeIndianPhone(claim?.phone);
   if (!phone) return null;
-  let user = await User.findOne({ phone }).select('name role isActive gender dateOfBirth');
+  let user = await User.findOne({ phone, role: 'customer' }).select('name role isActive gender dateOfBirth');
   if (!user) {
     try {
       user = await User.create({
@@ -105,7 +106,7 @@ export const resolveClaimCustomer = async (claim) => {
     } catch (err) {
       if (err?.code !== 11000) throw err;
       // Created by a concurrent payment with the same number.
-      user = await User.findOne({ phone }).select('name role isActive gender dateOfBirth');
+      user = await User.findOne({ phone, role: 'customer' }).select('name role isActive gender dateOfBirth');
     }
   }
   if (!user || user.role !== 'customer' || user.isActive === false) return null;

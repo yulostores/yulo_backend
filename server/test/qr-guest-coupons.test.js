@@ -164,10 +164,13 @@ test('an existing customer keeps their own profile; the coupons join their accou
   assert.equal(String(coupon.customerId), String(existing._id));
 });
 
-test("a restaurant owner's number never gets coupons", async () => {
+test("a restaurant owner's number: coupons go to a separate customer account, never the owner's", async () => {
+  await User.init();
   await User.updateOne({ _id: seed.owner._id }, { $set: { phone: '9811122334' } });
   await payOnline(DETAILS);
-  assert.equal(await Coupon.countDocuments(), 0);
+  const coupons = await Coupon.find().select('customerId').lean();
+  assert.ok(coupons.length > 0);
+  for (const c of coupons) assert.notEqual(String(c.customerId), String(seed.owner._id));
 });
 
 test('bad details are refused before any payment starts', async () => {

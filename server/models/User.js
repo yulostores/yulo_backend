@@ -151,7 +151,9 @@ const userSchema = new mongoose.Schema(
     // Set when the password is changed or reset. Tokens issued before it no longer work
     // (middleware/authenticate.js, auth.controller refresh), so every other session ends.
     passwordChangedAt: { type: Date, default: null },
-    phone: { type: String, unique: true, sparse: true, trim: true },
+    // Unique per role, not across all users (index below): one mobile number can hold a customer
+    // account and a restaurant owner account. Delivery partners and sellers are separate models.
+    phone: { type: String, trim: true },
     // 'guest' — an anonymous browsing session minted by POST /api/auth/customer/guest
     // (controllers/auth.controller.js's guestLogin). Same shape as a customer (no
     // phone/email at creation) so it can use the cart/favorites/preferences/address
@@ -179,8 +181,8 @@ const userSchema = new mongoose.Schema(
     dateOfBirth: { type: Date, default: null },
 
     // ── Super admin portal team accounts (role 'admin_member') ──
-    // Its own field, not `phone`: a staff member may also have a customer account on the same
-    // number, and `phone` is unique across all users.
+    // Its own field, not `phone`: a team member signs in by PIN, and may also have a customer
+    // account on the same number.
     adminPhone: { type: String, unique: true, sparse: true, trim: true },
     adminRoleId: { type: mongoose.Schema.Types.ObjectId, ref: 'AdminRole' },
     // The team member's employee ID (e.g. YS001), set by the super admin. Unique; stored in capitals.
@@ -193,6 +195,15 @@ const userSchema = new mongoose.Schema(
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
   },
   { timestamps: true }
+);
+
+// One account per mobile number FOR EACH ROLE: the same person can be a customer and a
+// restaurant owner on one number. Partial (only documents that have a phone), since a sparse
+// compound index would still index guests/admins with no phone under `role`. Replaces the old
+// unique `phone_1` index — scripts/migrateUserPhoneIndex.js swaps them on an existing DB.
+userSchema.index(
+  { phone: 1, role: 1 },
+  { unique: true, name: 'phone_1_role_1', partialFilterExpression: { phone: { $type: 'string' } } }
 );
 
 // No 2dsphere index on savedAddresses.location, deliberately. Nothing queries addresses

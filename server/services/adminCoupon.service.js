@@ -359,7 +359,7 @@ export const assignComplimentary = async (id, adminId, body) => {
   // in that customer's app and the seller can redeem it like any other coupon.
   const customer = await resolveClaimCustomer({ phone: data.phone, name: data.name });
   if (!customer) {
-    throw new ApiError(409, 'NOT_A_CUSTOMER_NUMBER', 'This number belongs to a restaurant or admin account — use a customer’s mobile number');
+    throw new ApiError(409, 'NOT_A_CUSTOMER_NUMBER', 'The customer account with this number is deactivated');
   }
   // Made at plan purchase with no offer: give it the seller's first approved offer (or a plain
   // title) so the customer and the counter both see what it is for.

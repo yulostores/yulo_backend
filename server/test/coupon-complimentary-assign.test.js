@@ -135,9 +135,13 @@ test('a seller with no approved offer: the coupon still gets a clear title', asy
   assert.equal(stored.offerSnapshot.title, 'Complimentary coupon from Glow Salon');
 });
 
-test("a restaurant owner's or admin's number is refused", async () => {
-  await User.create({ name: 'Owner', email: 'o@test.local', phone: '9820055555', role: 'restaurant_owner' });
+test("a restaurant owner's number: the coupon goes to a separate customer account, never the owner's", async () => {
+  await User.init();
+  const owner = await User.create({ name: 'Owner', email: 'o@test.local', phone: '9820055555', role: 'restaurant_owner' });
   const res = await assign({ name: 'Owner', phone: '9820055555' });
-  assert.equal(res.status, 409);
-  assert.equal((await Coupon.findById(comp._id).lean()).customerId, null);
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  const customerId = (await Coupon.findById(comp._id).lean()).customerId;
+  assert.ok(customerId);
+  assert.notEqual(String(customerId), String(owner._id));
+  assert.equal((await User.findById(customerId).lean()).role, 'customer');
 });

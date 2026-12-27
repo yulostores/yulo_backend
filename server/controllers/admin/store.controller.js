@@ -203,10 +203,11 @@ export const create = asyncHandler(async (req, res) => {
   if (ownerUser && ownerUser.role !== 'restaurant_owner') {
     throw new ApiError(409, 'DUPLICATE_KEY', 'This email is already registered under a different account role');
   }
-  // The mobile number is the owner's login, unique across every account.
-  const phoneHolder = await User.findOne({ phone: owner.phone }).select('_id').lean();
+  // The mobile number is the owner's login: one owner account per number (a customer account on
+  // the same number is separate and doesn't count).
+  const phoneHolder = await User.findOne({ phone: owner.phone, role: 'restaurant_owner' }).select('_id').lean();
   if (phoneHolder && String(phoneHolder._id) !== String(ownerUser?._id)) {
-    throw new ApiError(409, 'DUPLICATE_KEY', 'This mobile number is already registered to another account');
+    throw new ApiError(409, 'DUPLICATE_KEY', 'This mobile number is already registered to another restaurant owner');
   }
   // An existing owner without a number (signed up when it was optional) gets this one, so
   // they can sign in.

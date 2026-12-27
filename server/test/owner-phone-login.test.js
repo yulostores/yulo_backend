@@ -1,7 +1,7 @@
-// Restaurant owners sign in with mobile number + password (no email). Covers login, signup
-// (mobile required and unique), the admin "Add store" owner, and that an owner can't remove
-// the number they log in with. In-memory MongoDB. The auth limiter allows 10 calls a minute
-// per IP, so this file makes 9.
+// Restaurant owners sign in with mobile number + password (no email). Covers login, the admin
+// "Add store" owner, and that an owner can't remove the number they log in with (signup, with
+// its mobile OTP, is in owner-signup-otp.test.js). In-memory MongoDB. The auth limiter allows
+// 10 calls a minute per IP, so this file stays under it.
 
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
@@ -31,7 +31,6 @@ after(async () => {
 });
 
 const login = (body) => srv.request('POST', '/api/owner/auth/login', { body });
-const signup = (body) => srv.request('POST', '/api/owner/auth/signup', { body });
 
 test('owner login: mobile number + password signs in, in any typed format', async () => {
   const res = await login({ phone: '+91 98765-43210', password: PASSWORD });
@@ -50,22 +49,6 @@ test('owner login: wrong password, unknown number, a customer number and email a
 
   const byEmail = await login({ email: 'owner@test.local', password: PASSWORD });
   assert.equal(byEmail.status, 400, 'email is no longer a login field');
-});
-
-test('owner signup: mobile number is required and must be unused', async () => {
-  const base = { name: 'New Owner', email: 'new@test.local', password: PASSWORD };
-  assert.equal((await signup(base)).status, 400);
-
-  const taken = await signup({ ...base, phone: '9123456789' });
-  assert.equal(taken.status, 409);
-  assert.equal(taken.body.message, 'This mobile number is already registered');
-
-  const ok = await signup({ ...base, phone: '+91 88887 77766' });
-  assert.equal(ok.status, 201);
-  assert.equal((await User.findOne({ email: 'new@test.local' }).lean()).phone, '8888777766');
-
-  const back = await login({ phone: '8888777766', password: PASSWORD });
-  assert.equal(back.status, 200);
 });
 
 test("owner profile: the login number can be changed but not removed", async () => {

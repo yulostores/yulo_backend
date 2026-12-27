@@ -7,22 +7,47 @@ import { sendSuccess } from '../../utils/ApiResponse.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import { setRefreshCookie, clearRefreshCookie } from '../../utils/refreshCookie.js';
 
+// ── Sign up: the mobile number is verified with a 6-digit code first ──────────────────────
+//
+// The number is the owner's login and the only way to reach them for a password reset, so it
+// must be theirs. Step 1 sends a code (refused if the number is already registered); step 2 is
+// the signup itself, which carries the code. Its own OTP scope, like the reset's.
+const SIGNUP_SCOPE = 'owner-signup';
+
+const assertPhoneUnused = async (phone) => {
+  // One owner account per number. A customer account on the same number is fine — it's a
+  // separate login (unique index is per role, models/User.js).
+  if (await User.exists({ phone, role: 'restaurant_owner' })) {
+    throw new ApiError(409, 'DUPLICATE_KEY', 'This mobile number is already registered');
+  }
+};
+
+export const ownerSignupRequestOtp = asyncHandler(async (req, res) => {
+  const { phone } = req.body;
+  await assertPhoneUnused(phone);
+  const sent = await requestOtp(phone, { scope: SIGNUP_SCOPE });
+  sendSuccess(res, 200, 'A 6-digit code has been sent to your mobile number', {
+    phone,
+    ...(sent.devOtp ? { devOtp: sent.devOtp } : {}),
+    ...(sent.otpBypass ? { otpBypass: true } : {}),
+  });
+});
+
 export const ownerSignup = asyncHandler(async (req, res) => {
-  const { name, email, password, phone } = req.body;
+  const { name, email, password, phone, otp } = req.body;
 
   const existing = await User.findOne({ email });
   if (existing) throw new ApiError(409, 'DUPLICATE_KEY', 'email already exists');
-  // The mobile number is the owner's login, and it is unique across every account (a customer
-  // signs in to the app with the same field), so a number already in use can't be reused here.
-  if (await User.exists({ phone })) {
-    throw new ApiError(409, 'DUPLICATE_KEY', 'This mobile number is already registered');
-  }
+  await assertPhoneUnused(phone);
+  // After the duplicate checks, so a form error doesn't use up the code.
+  await verifyOtp(phone, otp, { scope: SIGNUP_SCOPE });
 
   const passwordHash = await authService.hashPassword(password);
   const user = await User.create({
     name,
     email,
     phone,
+    phoneVerifiedAt: new Date(),
     passwordHash,
     role: 'restaurant_owner',
   });

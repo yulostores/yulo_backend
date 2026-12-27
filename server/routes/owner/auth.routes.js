@@ -1,7 +1,8 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import {
-  ownerSignup, ownerLogin, ownerLogout,
+  ownerSignup,
+  ownerSignupRequestOtp, ownerLogin, ownerLogout,
   ownerForgotPasswordRequest, ownerForgotPasswordReset, ownerChangePassword,
 } from '../../controllers/owner/auth.controller.js';
 import { authenticate } from '../../middleware/authenticate.js';
@@ -40,7 +41,9 @@ const signupSchema = z.object({
   email: z.string().email(),
   password: passwordRule,
   phone: mobileSchema,
+  otp: z.string().trim().regex(/^\d{4,6}$/, 'Enter the code sent to your mobile'),
 });
+const signupOtpSchema = z.object({ phone: mobileSchema }).strict();
 
 const forgotRequestSchema = z.object({ phone: mobileSchema }).strict();
 const forgotResetSchema = z.object({
@@ -58,6 +61,7 @@ const loginSchema = z.object({
   password: z.string().min(1),
 });
 
+router.post('/signup/request-otp', authLimiter, validate(signupOtpSchema), ownerSignupRequestOtp);
 router.post('/signup', authLimiter, validate(signupSchema), ownerSignup);
 router.post('/login', authLimiter, validate(loginSchema), ownerLogin);
 router.post('/logout', authenticate, authorizeRole('restaurant_owner'), ownerLogout);

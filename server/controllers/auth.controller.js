@@ -96,7 +96,9 @@ export const verifyCustomerOtp = asyncHandler(async (req, res) => {
     }
   }
 
-  let user = await User.findOne({ phone });
+  // Only the customer account on this number: the same number may also be a restaurant owner's
+  // login, which is a separate account (phone is unique per role — models/User.js).
+  let user = await User.findOne({ phone, role: 'customer' });
   let isNewUser = false;
 
   if (!user) {
@@ -123,13 +125,6 @@ export const verifyCustomerOtp = asyncHandler(async (req, res) => {
     }
     isNewUser = true;
   } else {
-    // A phone number is only ever meant to identify a customer account here — if this
-    // number is already attached to a restaurant_owner/admin record (both of which log
-    // in with email+password only), refuse rather than silently minting a token for a
-    // higher-privileged role off of phone possession alone.
-    if (user.role !== 'customer') {
-      throw new ApiError(403, 'FORBIDDEN', 'This phone number is linked to a different account type');
-    }
     if (!user.isActive) {
       throw new ApiError(401, 'ACCOUNT_SUSPENDED', 'This account has been deactivated');
     }
