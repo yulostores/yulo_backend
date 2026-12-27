@@ -15,7 +15,6 @@ const { computeCustomerCharges } = await import('../services/charges.service.js'
 const ledgerService = await import('../services/ledger.service.js');
 const settlementService = await import('../services/settlement.service.js');
 const { clearanceQueue } = await import('../services/payoutView.service.js');
-const { backfillClearsAt } = await import('../scripts/backfillClearsAt.js');
 const { default: User } = await import('../models/User.js');
 const { default: Restaurant } = await import('../models/Restaurant.js');
 const { default: Order } = await import('../models/Order.js');
@@ -171,42 +170,4 @@ test('clearance queue: paid-but-undelivered orders and rows still clearing, one 
   });
   assert.equal(res.status, 200);
   assert.equal(res.body.data.totals.count, 2);
-});
-
-test('backfill: unsettled online rows move to their clearance; settled and counter rows keep their date', async () => {
-  const order = await paidOrder(ist('2026-10-09T13:00:00'), { status: 'delivered', deliveredAt: ist('2026-10-09T13:40:00') });
-  const legacy = (fields) =>
-    RestaurantLedgerEntry.collection.insertOne({
-      restaurantId: restaurant._id,
-      direction: 'credit',
-      amountPaise: 1000,
-      breakdown: {},
-      settlementId: null,
-      note: '',
-      createdAt: new Date(),
-      ...fields,
-    });
-  const { insertedId: online } = await legacy({ type: 'order_earning', orderId: order._id, eligibleAt: ist('2026-10-09T13:40:00') });
-  const { insertedId: settled } = await legacy({
-    type: 'order_earning',
-    orderId: (await paidOrder(ist('2026-10-09T13:00:00')))._id,
-    eligibleAt: ist('2026-10-09T13:40:00'),
-    settlementId: restaurant._id,
-  });
-  const { insertedId: fee } = await legacy({ type: 'refund_gateway_fee', direction: 'debit', eligibleAt: ist('2026-10-10T10:00:00') });
-
-  const dry = await backfillClearsAt({ apply: false, log: quiet });
-  assert.deepEqual(dry, { rows: 3, moved: 1, unchanged: 2 });
-  assert.equal((await RestaurantLedgerEntry.findById(online).lean()).clearsAt ?? null, null, 'a dry run writes nothing');
-
-  await backfillClearsAt({ apply: true, log: quiet });
-  const moved = await RestaurantLedgerEntry.findById(online).lean();
-  assert.equal(moved.eligibleAt.toISOString(), ist('2026-10-13T00:00:00').toISOString());
-  assert.equal(moved.clearsAt.getTime(), moved.eligibleAt.getTime());
-  const kept = await RestaurantLedgerEntry.findById(settled).lean();
-  assert.equal(kept.eligibleAt.toISOString(), ist('2026-10-09T13:40:00').toISOString(), 'its statement stands');
-  assert.equal(kept.clearsAt.getTime(), kept.eligibleAt.getTime());
-  assert.equal((await RestaurantLedgerEntry.findById(fee).lean()).clearsAt.toISOString(), ist('2026-10-10T10:00:00').toISOString());
-
-  assert.deepEqual(await backfillClearsAt({ apply: true, log: quiet }), { rows: 0, moved: 0, unchanged: 0 }, 'idempotent');
 });

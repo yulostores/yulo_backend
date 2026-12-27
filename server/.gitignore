@@ -1,3 +1,6 @@
 node_modules/
 .env
 dist/
+
+# One-off database scripts: kept on developer machines only, never in git or on the live server.
+scripts-local/

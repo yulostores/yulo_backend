@@ -3,7 +3,7 @@ import mongoose from 'mongoose';
 // Ticket lifecycle. `in_progress` and `closed` are the pre-B12 values: still accepted on input
 // and still valid in the schema (a document not yet migrated must keep saving), but every write
 // stores the new vocabulary — see the pre-validate hook below and
-// scripts/migrateTicketStatuses.js. Customer and rider responses keep speaking the old one
+// scripts-local/migrateTicketStatuses.js. Customer and rider responses keep speaking the old one
 // (services/supportTicket.service.js legacyStatus) so their apps don't change.
 export const TICKET_STATUSES = ['open', 'in_review', 'awaiting_restaurant', 'resolved'];
 export const LEGACY_TICKET_STATUS = { in_progress: 'in_review', closed: 'resolved' };

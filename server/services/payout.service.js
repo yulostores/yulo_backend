@@ -25,7 +25,7 @@ import { notifyPartner } from './partnerInbox.service.js';
 //   - Rows keyed on any other period start ("legacy" — e.g. the UTC Mondays the code used before
 //     B10, or an old settlement cycle) are never paid. Deliveries a PAID legacy row already
 //     covered are left out of the current row for the same dates, so nothing is paid twice;
-//     scripts/migratePayoutPeriods.js clears out the pending ones.
+//     scripts-local/migratePayoutPeriods.js clears out the pending ones.
 
 const PAYABLE_PERIOD = 'weekly';
 const FROZEN = ['paid', 'processing'];
@@ -149,7 +149,7 @@ export const ensurePayoutForPeriod = async (partnerId, periodType = PAYABLE_PERI
 
   // Legacy rows over the same dates: a paid one's deliveries are not paid again here; a pending
   // one with nothing an admin entered is superseded by this row and removed (one with incentives
-  // or deductions is left for scripts/migratePayoutPeriods.js to carry them over).
+  // or deductions is left for scripts-local/migratePayoutPeriods.js to carry them over).
   const overlaps = await overlappingRows(partnerId, periodType, { start, end });
   const paidElsewhere = overlaps.filter((r) => FROZEN.includes(r.status));
   const superseded = overlaps.filter((r) => !FROZEN.includes(r.status) && !r.incentives && !r.deductions);
@@ -192,7 +192,7 @@ export const ensurePayoutForPeriod = async (partnerId, periodType = PAYABLE_PERI
     // rather than failing every payout screen; nothing can be paid from an unsaved row.
     logger.error(
       { partnerId, periodType, periodStart: start, index: err?.keyPattern ?? null },
-      'Rider payout row not saved: old unique index on payouts — run scripts/fixPayoutPeriodIndex.js'
+      'Rider payout row not saved: old unique index on payouts — run scripts-local/fixPayoutPeriodIndex.js'
     );
     return new Payout({ partnerId, periodType, periodStart: start, incentives: 0, deductions: 0, status: 'pending', ...values });
   });
@@ -241,7 +241,7 @@ export const adjustPayout = async (payoutId, { incentives, deductions, notes, ad
   const payout = await Payout.findById(payoutId);
   if (!payout) throw new ApiError(404, 'NOT_FOUND', 'Payout not found');
   if (!isCanonicalPeriod(payout, (await getActiveSettings()).settlementCycle)) {
-    throw new ApiError(409, 'NOT_PAYABLE', 'Old-format period — run scripts/migratePayoutPeriods.js, then adjust the current row');
+    throw new ApiError(409, 'NOT_PAYABLE', 'Old-format period — run scripts-local/migratePayoutPeriods.js, then adjust the current row');
   }
   if (payout.periodType !== PAYABLE_PERIOD) {
     throw new ApiError(409, 'NOT_PAYABLE', 'Monthly payouts are statements — adjust the weekly payout instead');
@@ -293,7 +293,7 @@ export const markPayoutsPaid = async (payoutIds) => {
       continue;
     }
     if (!isCanonicalPeriod(p, settlementCycle)) {
-      skipped.push({ payoutId: p._id, reason: 'Old-format period — run scripts/migratePayoutPeriods.js, then pay the current row' });
+      skipped.push({ payoutId: p._id, reason: 'Old-format period — run scripts-local/migratePayoutPeriods.js, then pay the current row' });
       continue;
     }
     if (new Date(p.periodEnd).getTime() >= now.getTime()) {
@@ -337,7 +337,7 @@ export const markPayoutPaid = async (payoutId, { reference, paidAt, adminId } = 
   if (new Date(p.periodEnd).getTime() >= Date.now()) throw new ApiError(409, 'WEEK_NOT_ENDED', 'This week has not ended yet');
   const { settlementCycle } = await getActiveSettings();
   if (!isCanonicalPeriod(p, settlementCycle)) {
-    throw new ApiError(409, 'NOT_PAYABLE', 'Old-format period — run scripts/migratePayoutPeriods.js, then pay the current row');
+    throw new ApiError(409, 'NOT_PAYABLE', 'Old-format period — run scripts-local/migratePayoutPeriods.js, then pay the current row');
   }
   // A reference already used for another rider's payout is almost always a copy-paste slip.
   if (await Payout.exists({ _id: { $ne: p._id }, paymentReference: ref })) {

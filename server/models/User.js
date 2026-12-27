@@ -200,7 +200,7 @@ const userSchema = new mongoose.Schema(
 // One account per mobile number FOR EACH ROLE: the same person can be a customer and a
 // restaurant owner on one number. Partial (only documents that have a phone), since a sparse
 // compound index would still index guests/admins with no phone under `role`. Replaces the old
-// unique `phone_1` index — scripts/migrateUserPhoneIndex.js swaps them on an existing DB.
+// unique `phone_1` index — scripts-local/migrateUserPhoneIndex.js swaps them on an existing DB.
 userSchema.index(
   { phone: 1, role: 1 },
   { unique: true, name: 'phone_1_role_1', partialFilterExpression: { phone: { $type: 'string' } } }
@@ -211,7 +211,7 @@ userSchema.index(
 // against live data would FAIL rather than help: Mongo refuses to extract geo keys from the
 // `{ type: 'Point', coordinates: [] }` documents the old schema default produced, so an
 // autoIndex build would error on startup until every such row is repaired. If a geospatial
-// address query is ever needed, run scripts/fixAddressLocations.js first, then add it.
+// address query is ever needed, run scripts-local/fixAddressLocations.js first, then add it.
 
 userSchema.methods.toJSON = function () {
   const obj = this.toObject();

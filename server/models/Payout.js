@@ -38,7 +38,7 @@ const payoutSchema = new mongoose.Schema(
 );
 
 // periodType is part of the key: a week and a month that start on the same day (the 1st is a
-// Monday) are two different rows, not one overwriting the other. scripts/fixPayoutPeriodIndex.js
+// Monday) are two different rows, not one overwriting the other. scripts-local/fixPayoutPeriodIndex.js
 // replaces the old { partnerId, periodStart } index on existing databases.
 payoutSchema.index({ partnerId: 1, periodType: 1, periodStart: 1 }, { unique: true });
 payoutSchema.index({ status: 1 });

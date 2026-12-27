@@ -1,5 +1,5 @@
 // One mobile number can hold a customer account AND a restaurant owner account (User.phone is
-// unique per role — models/User.js, scripts/migrateUserPhoneIndex.js). Each login only ever sees
+// unique per role — models/User.js). Each login only ever sees
 // its own account. In-memory MongoDB and Redis (SMS_PROVIDER=mock → devOtp in responses).
 
 import test, { after, before } from 'node:test';

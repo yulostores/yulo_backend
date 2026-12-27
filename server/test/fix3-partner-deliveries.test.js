@@ -10,7 +10,6 @@ const { startTestServer } = await import('../test-utils/appHarness.mjs');
 const { generatePartnerTokens } = await import('../services/auth.service.js');
 const kitchenService = await import('../services/kitchen.service.js');
 const { countCompletedDelivery } = await import('../services/deliveryAssignment.service.js');
-const { backfillPartnerDeliveries } = await import('../scripts/backfillPartnerDeliveries.js');
 const { __resetFinanceSettingsCache } = await import('../services/financeSettings.service.js');
 const { default: User } = await import('../models/User.js');
 const { default: Restaurant } = await import('../models/Restaurant.js');
@@ -87,21 +86,4 @@ test('the same delivery reported from two paths at once is counted once', async 
   const results = await Promise.all([countCompletedDelivery(order._id), countCompletedDelivery(order._id), countCompletedDelivery(order._id)]);
   assert.deepEqual(results.sort(), [false, false, true]);
   assert.equal(await totalOf(), 1);
-});
-
-test('backfill: dry run writes nothing; apply counts past deliveries once; a re-run finds nothing', async () => {
-  await outForDelivery({ status: 'delivered' });
-  await outForDelivery({ status: 'delivered' });
-  await outForDelivery({ status: 'delivered', countedAt: new Date() }); // already counted live
-  await outForDelivery(); // not delivered yet
-  const quiet = () => {};
-
-  assert.deepEqual(await backfillPartnerDeliveries({ apply: false, log: quiet }), { partners: 1, orders: 2, counted: 0 });
-  assert.equal(await totalOf(), 0);
-
-  assert.deepEqual(await backfillPartnerDeliveries({ apply: true, log: quiet }), { partners: 1, orders: 2, counted: 2 });
-  assert.equal(await totalOf(), 2);
-
-  assert.deepEqual(await backfillPartnerDeliveries({ apply: true, log: quiet }), { partners: 0, orders: 0, counted: 0 });
-  assert.equal(await totalOf(), 2);
 });

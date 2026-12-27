@@ -122,7 +122,7 @@ export const computeRiderPay = ({ distanceKm, tipPaise = 0, settings }) => {
 
 /**
  * A price breakdown rebuilt from an order's legacy rupee fields, for orders placed before
- * the pricing engine froze one (scripts/backfillLedger.js). Only the fields settlement reads
+ * the pricing engine froze one (scripts-local/backfillLedger.js). Only the fields settlement reads
  * are reconstructed; the delivery fee is treated as customer-paid (pre-B3 orders never
  * recorded a restaurant-borne charge).
  */

@@ -6,7 +6,6 @@
 
 import test, { after, before, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { startMemoryMongo } from '../test-utils/memoryMongo.mjs';
 
@@ -18,7 +17,6 @@ const { weekBounds, dayBounds } = await import('../utils/week.js');
 const settlementService = await import('../services/settlement.service.js');
 const payoutBatchService = await import('../services/payoutBatch.service.js');
 const payoutService = await import('../services/payout.service.js');
-const { migratePayoutPeriods } = await import('../scripts/migratePayoutPeriods.js');
 const { SETTLEMENT_EXPORT_COLUMNS, toCsv } = await import('../config/settlementExport.config.js');
 const { default: User } = await import('../models/User.js');
 const { default: Restaurant } = await import('../models/Restaurant.js');
@@ -494,23 +492,6 @@ test('rider payouts: deliveries a paid legacy row covered are not paid again; le
   assert.equal(pay.modifiedCount, 0);
   assert.match(pay.skipped[0].reason, /Old-format period/);
   await assert.rejects(payoutService.adjustPayout(legacyPending._id, { incentives: 1, adjustedBy: admin._id }), (e) => e.code === 'NOT_PAYABLE');
-
-  // The migration moves the admin's incentive onto the current row and removes the old one.
-  const dry = await migratePayoutPeriods({ apply: false, log: () => {} });
-  assert.equal(dry.carriedOver, 1);
-  assert.ok(await Payout.exists({ _id: legacyPending._id }), 'dry run changes nothing');
-  const applied = await migratePayoutPeriods({ apply: true, log: () => {} });
-  assert.equal(applied.carriedOver, 1);
-  assert.equal(applied.keptPaid, 1);
-  assert.equal(await Payout.exists({ _id: legacyPending._id }), null);
-  const { settlementCycle } = await getActiveSettings();
-  const target = await Payout.findOne({
-    partnerId: partner._id,
-    periodType: 'weekly',
-    periodStart: weekBounds(new Date('2026-09-24T12:00:00Z'), settlementCycle).start,
-  }).lean();
-  assert.equal(target.incentives, 50);
-  assert.equal((await migratePayoutPeriods({ apply: true, log: () => {} })).carriedOver, 0, 're-runnable');
 });
 
 test('a legacy pending row with nothing entered by an admin is superseded by the current row', async () => {
@@ -527,43 +508,4 @@ test('a legacy pending row with nothing entered by an admin is superseded by the
   const rows = await Payout.find({ partnerId: partner._id }).lean();
   assert.equal(rows.length, 1);
   assert.equal(rows[0].periodStart.toISOString(), '2026-09-27T18:30:00.000Z');
-});
-
-// ── Demo seed guard ───────────────────────────────────────────────────────────
-
-// Async on purpose: spawnSync would freeze this process — and with it the in-memory MongoDB
-// connection pool the test shares — for as long as the script runs, which can time it out.
-const runSeed = (env, args = []) =>
-  new Promise((resolve) => {
-    const child = spawn(process.execPath, ['scripts/seedSettlementDemo.js', ...args], {
-      cwd: fileURLToPath(new URL('..', import.meta.url)),
-      env: { ...process.env, ...env },
-    });
-    let stdout = '';
-    let stderr = '';
-    child.stdout.setEncoding('utf8').on('data', (d) => (stdout += d));
-    child.stderr.setEncoding('utf8').on('data', (d) => (stderr += d));
-    child.on('close', (status) => resolve({ status, stdout, stderr }));
-  });
-
-test('demo seed refuses a non-local database unless told it is staging', async () => {
-  for (const uri of ['mongodb+srv://cluster0.example.invalid/yulo', 'mongodb://10.1.2.3:27017/yulo']) {
-    const run = await runSeed({ NODE_ENV: 'development', MONGODB_URI: uri });
-    assert.equal(run.status, 1, uri);
-    assert.match(run.stderr, /not a database on this machine/);
-  }
-  // A multi-host string with a remote member never gets as far as connecting either.
-  assert.equal((await runSeed({ NODE_ENV: 'development', MONGODB_URI: 'mongodb://localhost:1,db.example.invalid:2/x' })).status, 1);
-});
-
-test('demo seed --generate settles only the demo restaurant', async () => {
-  const { previousWeekStart } = settlementService;
-  const lastWeek = previousWeekStart(new Date(), (await getActiveSettings()).settlementCycle);
-  const real = await row('credit', 7777, { eligibleAt: new Date(lastWeek.getTime() + 24 * 60 * 60 * 1000) });
-
-  const run = await runSeed({ MONGODB_URI: `${mongo.uri}yulo_test`, NODE_ENV: 'development' }, ['--generate']);
-  assert.equal(run.status, 0, run.stderr);
-  assert.match(run.stdout, /Settlement generated/);
-  assert.equal((await RestaurantLedgerEntry.findById(real._id).lean()).settlementId, null, 'a real restaurant is untouched');
-  assert.equal(await RestaurantSettlement.countDocuments({ restaurantId: restaurant._id }), 0);
 });

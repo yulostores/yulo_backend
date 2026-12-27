@@ -73,7 +73,7 @@ discountSchema.index({ restaurantId: 1, status: 1 });
 // One code per restaurant. Partial on string codes: the old `sparse` version of this compound
 // index still indexed `code: null` (restaurantId is always present), so a restaurant could
 // never hold two code-less offers. Named, because the old index has the same key pattern —
-// scripts/fixDiscountCodeIndex.js drops the old one on existing databases.
+// scripts-local/fixDiscountCodeIndex.js drops the old one on existing databases.
 discountSchema.index(
   { code: 1, restaurantId: 1 },
   { unique: true, partialFilterExpression: { code: { $type: 'string' } }, name: 'code_restaurantId_string_unique' }

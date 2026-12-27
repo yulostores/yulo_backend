@@ -37,7 +37,7 @@ import logger from '../utils/logger.js';
 //
 // The on* functions are the hooks the order/bill flows call. They never throw: the delivery
 // or payment they follow has already happened and must not be reported as failed because the
-// ledger write hiccupped. A miss is logged and recoverable with scripts/backfillLedger.js.
+// ledger write hiccupped. A miss is logged and recoverable with scripts-local/backfillLedger.js.
 
 const writeEntry = async (fields) => {
   try {
@@ -59,7 +59,7 @@ const entryFromNet = (net) => ({ direction: net >= 0 ? 'credit' : 'debit', amoun
 
 // When online money captured at `capturedAt` may be paid out, given the event that made it the
 // restaurant's (`eventAt`): whichever is later. Exported for the clearance queue's projections
-// and scripts/backfillClearsAt.js.
+// and scripts-local/backfillClearsAt.js.
 export const onlineClearsAt = async (eventAt, capturedAt) => {
   const { settlementCycle } = await getActiveSettings();
   const cleared = clearanceTime(capturedAt ?? eventAt ?? new Date(), { timezone: settlementCycle?.timezone ?? 'Asia/Kolkata' });
@@ -285,7 +285,7 @@ const safely = (label, fn) => async (doc) => {
   try {
     return await fn(doc);
   } catch (err) {
-    logger.error({ err, id: doc?._id }, `Ledger write failed (${label}) — recover with scripts/backfillLedger.js`);
+    logger.error({ err, id: doc?._id }, `Ledger write failed (${label}) — recover with scripts-local/backfillLedger.js`);
     return null;
   }
 };

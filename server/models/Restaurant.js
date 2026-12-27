@@ -116,7 +116,7 @@ const restaurantSchema = new mongoose.Schema(
     // Whether the restaurant is registered for GST. Drives whether food GST is charged on its
     // orders at all (pricing, B3) and makes settings.gstNumber mandatory on the store-settings
     // form (config/storeSettings.config.js). Existing restaurants were backfilled from whether
-    // a GST number was on file — scripts/backfillGstRegistered.js.
+    // a GST number was on file — scripts-local/backfillGstRegistered.js.
     //
     // The default applies to NEW restaurants only. A plain `default: false` would also be
     // filled in on every legacy restaurant Mongoose loads, and written back by the next save

@@ -102,7 +102,7 @@ const billSchema = new mongoose.Schema(
     // (`INV-000001`). Assigned once, at creation, from the Counter collection — never
     // recomputed, so a settled bill's number is stable forever. Sparse-unique because
     // bills created before this field existed have none until the backfill script runs
-    // (scripts/backfillBillDetails.js).
+    // (scripts-local/backfillBillDetails.js).
     billNumber: { type: String, default: null },
     tableSessionId: { type: mongoose.Schema.Types.ObjectId, ref: 'TableSession', default: null },
     orderId: { type: mongoose.Schema.Types.ObjectId, ref: 'Order', default: null },

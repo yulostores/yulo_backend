@@ -17,7 +17,7 @@ import { maskPhone } from './tracking.service.js';
 // It also repairs history: orders placed before Order.tableId/tableNumber were populated
 // have neither field set, so the table is resolved through tableSessionId -> TableSession
 // -> Table as a fallback. That keeps existing orders readable without requiring the
-// backfill script (scripts/backfillOrderTableInfo.js) to have been run first. The same
+// backfill script (scripts-local/backfillOrderTableInfo.js) to have been run first. The same
 // applies to Order.customerName/customerPhone, added later than the orders that need
 // them — see resolveCustomer below.
 

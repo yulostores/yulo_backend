@@ -71,7 +71,7 @@ const formatOf = (doc) =>
 // for one is a guaranteed-wasted round trip — and it is that round trip, to a different
 // host from the fallback, that was hanging. Go straight to the download endpoint instead.
 //
-// scripts/migrateRestaurantDocumentAssets.js moves those legacy assets onto `raw`, after
+// scripts-local/migrateRestaurantDocumentAssets.js moves those legacy assets onto `raw`, after
 // which nothing takes this branch; it stays because a document restored from an old
 // backup would otherwise 401 its way back to square one.
 const deliveryIsPossible = (doc, resourceType, format) =>

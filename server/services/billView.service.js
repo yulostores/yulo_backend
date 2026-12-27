@@ -17,7 +17,7 @@ import StaffMember from '../models/StaffMember.js';
 // It also repairs history: bills raised before the table/session/restaurant snapshots
 // existed on the model have none, so those are resolved live through
 // tableSessionId -> TableSession -> Table and orderId -> Order. Existing bills therefore
-// read correctly without waiting on scripts/backfillBillDetails.js.
+// read correctly without waiting on scripts-local/backfillBillDetails.js.
 
 const idStr = (v) => (v == null ? null : String(v));
 

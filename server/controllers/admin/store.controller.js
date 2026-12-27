@@ -469,7 +469,7 @@ export const update = asyncHandler(async (req, res) => {
   // settings must not wipe the rest (the GSTIN of a GST-registered store among them, which
   // would slip past the check above).
   const update = { ...data };
-  // Recorded as an explicit decision, so scripts/backfillGstRegistered.js never overrides it.
+  // Recorded as an explicit decision, so scripts-local/backfillGstRegistered.js never overrides it.
   if (data.gstRegistered !== undefined) {
     update.gstRegisteredSource = 'admin';
     update.gstRegisteredSetAt = new Date();

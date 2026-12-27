@@ -18,7 +18,7 @@ import logger from '../utils/logger.js';
 // had tuned one keeps it. Read once, at seed time; after that the database is authoritative.
 const seedDefaults = () => ({
   foodGstPercent: env.CART_TAX_PERCENT ?? 5,
-  // Live databases are moved to 5 % by scripts/applyGstRates.js (Nov 2026: only the platform fee
+  // Live databases are moved to 5 % by scripts-local/applyGstRates.js (Nov 2026: only the platform fee
   // carries 18 %); a fresh one starts from the originally agreed rates its worked examples use.
   serviceGstPercent: 18,
   platformFeeGstPercent: 18,

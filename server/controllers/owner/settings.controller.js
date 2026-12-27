@@ -69,7 +69,7 @@ const parseJsonField = (raw, field) => {
 // principle, `settings`) as the raw JSON *string* multipart delivered. Mongo refuses to
 // write through one: a dot-notation $set answers "Cannot create field 'city' in element
 // {address: ...}", so every save on such a restaurant failed until the value became an
-// object again. scripts/fixStringifiedRestaurantFields.js
+// object again. scripts-local/fixStringifiedRestaurantFields.js
 // repairs them in bulk; updateSettings below heals the one being edited so an owner is
 // never blocked waiting for that script to be run.
 const asObject = (value, fallbackKey) => {
@@ -250,7 +250,7 @@ export const updateSettings = asyncHandler(async (req, res) => {
     logo: logoUrl,
     bannerImage: bannerUrl,
     ...(establishedYear !== undefined && { establishedYear: establishedYear || null }),
-    // Recorded as the owner's own decision, so scripts/backfillGstRegistered.js never revisits it.
+    // Recorded as the owner's own decision, so scripts-local/backfillGstRegistered.js never revisits it.
     ...(gstRegistered !== undefined && { gstRegistered, gstRegisteredSource: 'owner', gstRegisteredSetAt: new Date() }),
   };
 

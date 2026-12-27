@@ -11,7 +11,6 @@ import { startMemoryMongo } from '../test-utils/memoryMongo.mjs';
 
 const { startTestServer } = await import('../test-utils/appHarness.mjs');
 const ticketService = await import('../services/supportTicket.service.js');
-const { migrateTicketStatuses } = await import('../scripts/migrateTicketStatuses.js');
 const { default: User } = await import('../models/User.js');
 const { default: Restaurant } = await import('../models/Restaurant.js');
 const { default: RestaurantSettlement } = await import('../models/RestaurantSettlement.js');
@@ -394,23 +393,4 @@ test('customer and rider apps keep the old status vocabulary', async () => {
   await SupportTicket.updateOne({ _id: pc.body.data.ticket._id }, { $set: { status: 'awaiting_restaurant' } });
   const pl = await srv.get('/api/partner/support/tickets', ph);
   assert.equal(pl.body.data.rows[0].status, 'in_progress');
-});
-
-test('migrateTicketStatuses: dry run writes nothing, apply maps old values, re-run is a no-op', async () => {
-  const at = new Date('2026-09-01T00:00:00Z');
-  await SupportTicket.collection.insertMany([
-    { raisedByType: 'customer', raisedBy: customer._id, subject: 'a', description: 'a', status: 'in_progress', updatedAt: at },
-    { raisedByType: 'customer', raisedBy: customer._id, subject: 'b', description: 'b', status: 'closed', updatedAt: at },
-    { raisedByType: 'customer', raisedBy: customer._id, subject: 'c', description: 'c', status: 'open', updatedAt: at },
-  ]);
-  const quiet = () => {};
-  assert.deepEqual(await migrateTicketStatuses({ apply: false, log: quiet }), { inProgress: 1, closed: 1, updated: 0 });
-  assert.equal(await SupportTicket.collection.countDocuments({ status: 'in_progress' }), 1);
-
-  assert.equal((await migrateTicketStatuses({ apply: true, log: quiet })).updated, 2);
-  const closed = await SupportTicket.collection.findOne({ subject: 'b' });
-  assert.equal(closed.status, 'resolved');
-  assert.equal(closed.resolvedAt.getTime(), at.getTime(), 'resolvedAt falls back to updatedAt');
-  assert.equal((await SupportTicket.collection.findOne({ subject: 'a' })).status, 'in_review');
-  assert.equal((await migrateTicketStatuses({ apply: true, log: quiet })).updated, 0);
 });

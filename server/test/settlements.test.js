@@ -5,7 +5,6 @@
 
 import test, { after, before, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { startMemoryMongo } from '../test-utils/memoryMongo.mjs';
 
@@ -358,43 +357,4 @@ test('scheduler: not due before Monday 03:00 IST; the lock lets exactly one inst
 
   assert.equal(await runSettlementTick({ now: mondayFourAm, redis: null, generate: generateSpy }), 'no_redis');
   assert.equal(calls, 1);
-});
-
-// ── Demo seed ─────────────────────────────────────────────────────────────────
-
-// Async on purpose: spawnSync would freeze this process — and with it the in-memory MongoDB
-// connection pool the test shares — for as long as the script runs, which can time it out.
-const runSeed = (env, args = []) =>
-  new Promise((resolve) => {
-    const child = spawn(process.execPath, ['scripts/seedSettlementDemo.js', ...args], {
-      cwd: fileURLToPath(new URL('..', import.meta.url)),
-      env: { ...process.env, ...env },
-    });
-    let stdout = '';
-    let stderr = '';
-    child.stdout.setEncoding('utf8').on('data', (d) => (stdout += d));
-    child.stderr.setEncoding('utf8').on('data', (d) => (stderr += d));
-    child.on('close', (status) => resolve({ status, stdout, stderr }));
-  });
-
-test('demo seed refuses production', async () => {
-  const run = await runSeed({ NODE_ENV: 'production', MONGODB_URI: 'mongodb://127.0.0.1:1/x' });
-  assert.equal(run.status, 1);
-  assert.match(run.stderr, /Refusing to run/);
-});
-
-test('demo seed builds a week whose settlement equals the PDF cases + refund + cancel-after-prep', async () => {
-  const run = await runSeed({ MONGODB_URI: `${mongo.uri}yulo_test`, NODE_ENV: 'development' }, ['--generate']);
-  assert.equal(run.status, 0, run.stderr);
-  assert.match(run.stdout, /Settlement generated: status draft/);
-
-  const demo = await Restaurant.findOne({ name: 'Demo Kitchen' }).lean();
-  const s = await RestaurantSettlement.findOne({ restaurantId: demo._id }).lean();
-  const refundFee = (await RestaurantLedgerEntry.findOne({ restaurantId: demo._id, type: 'refund_gateway_fee' }).lean()).amountPaise;
-  assert.equal(s.entryCount, 6);
-  assert.equal(s.totals.netPayable, 30250 + 27355 + 30355 - 1242 - refundFee + 30250);
-
-  const again = await runSeed({ MONGODB_URI: `${mongo.uri}yulo_test`, NODE_ENV: 'development' });
-  assert.equal(again.status, 0, again.stderr);
-  assert.equal(await Restaurant.countDocuments({ name: 'Demo Kitchen' }), 1, 're-runnable');
 });

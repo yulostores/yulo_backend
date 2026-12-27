@@ -234,7 +234,7 @@ const orderSchema = new mongoose.Schema(
     // paymentMethod (the instrument). 'online' = paid to Yulo through Razorpay; 'cod' = cash
     // collected by the rider on delivery; 'counter' = paid to the restaurant directly at the
     // table (dine-in cash/UPI/card). Null on orders from before this field existed until
-    // scripts/backfillPaymentChannel.js runs, and on a dine-in round until its bill is settled.
+    // scripts-local/backfillPaymentChannel.js runs, and on a dine-in round until its bill is settled.
     paymentChannel: { type: String, enum: ['online', 'counter', 'cod', null], default: null },
     // The exact amount, in paise, the Razorpay order was created for. A captured payment is
     // only accepted when its amount equals this — see services/payment.service.js's

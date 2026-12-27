@@ -13,10 +13,6 @@ import { startMemoryMongo } from '../test-utils/memoryMongo.mjs';
 const { startTestServer } = await import('../test-utils/appHarness.mjs');
 const { __resetFinanceSettingsCache, getActiveSettings } = await import('../services/financeSettings.service.js');
 const { generateTokens } = await import('../services/auth.service.js');
-const { backfillGstRegistered } = await import('../scripts/backfillGstRegistered.js');
-const { migrateLegacyRefunds } = await import('../scripts/migrateLegacyRefunds.js');
-const { backfillLedger } = await import('../scripts/backfillLedger.js');
-const { migratePayoutPeriods } = await import('../scripts/migratePayoutPeriods.js');
 const { seedFinanceSettings } = await import('../scripts/seedFinanceSettings.js');
 const { checkIndexes } = await import('../scripts/checkIndexes.js');
 const { startSettlementScheduler } = await import('../jobs/settlementScheduler.js');
@@ -62,7 +58,7 @@ const legacyRestaurant = async (fields = {}) => {
 };
 const raw = (id) => Restaurant.collection.findOne({ _id: id });
 
-// ── 1. gstRegistered default and backfill ───────────────────────────────────────
+// ── 1. gstRegistered default ───────────────────────────────────────────────────
 
 test('a legacy restaurant loaded and saved is not stamped "not GST-registered"; a new one is', async () => {
   const id = await legacyRestaurant({ settings: { gstNumber: VALID_GSTIN } });
@@ -77,39 +73,6 @@ test('a legacy restaurant loaded and saved is not stamped "not GST-registered"; 
   const fresh = await Restaurant.create({ ownerId: owner._id, name: 'New Kitchen', location: { type: 'Point', coordinates: [77, 12] } });
   assert.equal(fresh.gstRegistered, false);
   assert.equal(fresh.gstRegisteredSource, 'created');
-});
-
-test('backfill: valid GSTIN → registered; malformed → not, and listed; owner choices and re-runs untouched', async () => {
-  const valid = await legacyRestaurant({ name: 'Valid', settings: { gstNumber: VALID_GSTIN } });
-  const malformed = await legacyRestaurant({ name: 'Placeholder', settings: { gstNumber: '27AACR1234F1Z1' } });
-  const none = await legacyRestaurant({ name: 'No GST' });
-  // A legacy "false" that was only ever the old schema default, written back by a save.
-  const stampedFalse = await legacyRestaurant({ name: 'Stamped', gstRegistered: false, settings: { gstNumber: VALID_GSTIN } });
-  // A real decision: the owner turned it off.
-  const ownerOff = await legacyRestaurant({
-    name: 'Owner said no',
-    gstRegistered: false,
-    gstRegisteredSource: 'owner',
-    settings: { gstNumber: VALID_GSTIN },
-  });
-
-  const lines = [];
-  const dry = await backfillGstRegistered({ apply: false, log: (l) => lines.push(l) });
-  assert.deepEqual(dry, { setTrue: 0, setFalse: 0, malformed: 1 });
-  assert.equal('gstRegistered' in (await raw(valid)), false, 'dry run writes nothing');
-  assert.ok(lines.some((l) => l.includes(String(malformed)) && l.includes('Placeholder')), 'malformed number reported');
-
-  const applied = await backfillGstRegistered({ apply: true, log: quiet });
-  assert.deepEqual(applied, { setTrue: 2, setFalse: 2, malformed: 1 });
-  assert.equal((await raw(valid)).gstRegistered, true);
-  assert.equal((await raw(stampedFalse)).gstRegistered, true, 'a default-stamped false is corrected');
-  assert.equal((await raw(malformed)).gstRegistered, false);
-  assert.equal((await raw(none)).gstRegistered, false);
-  assert.equal((await raw(valid)).gstRegisteredSource, 'backfill');
-  assert.equal((await raw(ownerOff)).gstRegistered, false, "the owner's decision stands");
-  assert.equal((await raw(ownerOff)).gstRegisteredSource, 'owner');
-
-  assert.deepEqual(await backfillGstRegistered({ apply: true, log: quiet }), { setTrue: 0, setFalse: 0, malformed: 0 });
 });
 
 // ── 2. Owner settings: a legacy GST number doesn't block unrelated edits ────────
@@ -149,150 +112,9 @@ test("the owner's GST toggle is recorded as their decision", async () => {
   assert.equal(doc.gstRegistered, true);
   assert.equal(doc.gstRegisteredSource, 'owner');
   assert.ok(doc.gstRegisteredSetAt instanceof Date);
-  // …so a later backfill run leaves it alone even if the owner switches it off.
-  await patchSettings(id, { gstRegistered: false });
-  await backfillGstRegistered({ apply: true, log: quiet });
-  assert.equal((await raw(id)).gstRegistered, false);
 });
 
-// ── 3. Legacy refunds ────────────────────────────────────────────────────────
-
-test('legacy owed refunds become tracked pending refunds; simulated ones are left alone; idempotent', async () => {
-  const restaurantId = await legacyRestaurant();
-  const order = (fields) =>
-    Order.collection.insertOne({
-      restaurantId,
-      type: 'delivery',
-      status: 'cancelled',
-      subtotal: 300,
-      grandTotal: 357,
-      paymentMethod: 'online',
-      paymentStatus: 'paid',
-      refundStatus: 'pending',
-      ...fields,
-    });
-  const real = (await order({ razorpayPaymentId: 'pay_REAL1' })).insertedId;
-  const sim = (await order({ razorpayPaymentId: 'sim_abc123' })).insertedId;
-  const tracked = (await order({ razorpayPaymentId: 'pay_REAL2', refund: { status: 'processing', amountPaise: 35700 } })).insertedId;
-  const bill = (
-    await Bill.collection.insertOne({
-      restaurantId,
-      type: 'dine_in',
-      status: 'paid',
-      subtotal: 600,
-      grandTotal: 642,
-      razorpayPaymentId: 'pay_BILL1',
-      refundStatus: 'pending',
-    })
-  ).insertedId;
-
-  const dry = await migrateLegacyRefunds({ apply: false, log: quiet });
-  assert.equal(dry.orders.found, 2);
-  assert.equal(dry.orders.simulated, 1);
-  assert.equal((await Order.collection.findOne({ _id: real })).refund, undefined, 'dry run writes nothing');
-
-  await migrateLegacyRefunds({ apply: true, log: quiet });
-  const migrated = (await Order.collection.findOne({ _id: real })).refund;
-  assert.equal(migrated.status, 'pending');
-  assert.equal(migrated.amountPaise, 35700);
-  assert.equal(migrated.feeBorneBy, 'platform');
-  assert.equal((await Order.collection.findOne({ _id: sim })).refund, undefined);
-  assert.equal((await Order.collection.findOne({ _id: tracked })).refund.status, 'processing');
-  assert.equal((await Bill.collection.findOne({ _id: bill })).refund.amountPaise, 64200);
-
-  const again = await migrateLegacyRefunds({ apply: true, log: quiet });
-  assert.equal(again.orders.migrated + again.bills.migrated, 0);
-});
-
-// ── 4. Ledger backfill scope ─────────────────────────────────────────────────
-
-test('ledger backfill: real payments only, inside the window; cancelled-after-preparation credited; bills opt-in', async () => {
-  await getActiveSettings(); // settings seeded, as the runbook requires
-  const restaurantId = await legacyRestaurant();
-  const base = {
-    restaurantId,
-    type: 'delivery',
-    items: [{ menuItemId: restaurantId, name: 'Thali', price: 300, quantity: 1 }],
-    subtotal: 300,
-    tax: 15,
-    platformFee: 12,
-    deliveryFee: 30,
-    grandTotal: 357,
-    paymentMethod: 'online',
-    paymentStatus: 'paid',
-  };
-  const inWindow = new Date('2026-10-20T10:00:00Z');
-  const delivered = await Order.create({ ...base, status: 'delivered', deliveredAt: inWindow, razorpayPaymentId: 'pay_D1' });
-  const simulated = await Order.create({ ...base, status: 'delivered', deliveredAt: inWindow, razorpayPaymentId: 'sim_x' });
-  const tooLate = await Order.create({ ...base, status: 'delivered', deliveredAt: new Date('2026-11-05T10:00:00Z'), razorpayPaymentId: 'pay_D2' });
-  const cancelledAfterPrep = await Order.create({
-    ...base,
-    status: 'cancelled',
-    cancelledBy: 'customer',
-    cancelledAt: inWindow,
-    razorpayPaymentId: 'pay_C1',
-    statusHistory: [{ status: 'confirmed' }, { status: 'preparing' }, { status: 'cancelled', byRole: 'customer' }],
-  });
-  const cancelledEarly = await Order.create({
-    ...base,
-    status: 'cancelled',
-    cancelledBy: 'customer',
-    cancelledAt: inWindow,
-    razorpayPaymentId: 'pay_C2',
-    statusHistory: [{ status: 'confirmed' }, { status: 'cancelled', byRole: 'customer' }],
-  });
-  const bill = (
-    await Bill.collection.insertOne({
-      restaurantId,
-      type: 'dine_in',
-      status: 'paid',
-      paidBy: 'online',
-      paidAt: inWindow,
-      subtotal: 600,
-      grandTotal: 642,
-      razorpayPaymentId: 'pay_B1',
-    })
-  ).insertedId;
-
-  const window = { since: new Date('2026-10-19T00:00:00Z'), until: new Date('2026-10-31T00:00:00Z') };
-  const dry = await backfillLedger({ ...window, log: quiet });
-  assert.deepEqual(dry.found, { delivered: 1, cancelled: 1, bills: 0 });
-  assert.equal(await RestaurantLedgerEntry.countDocuments(), 0, 'dry run writes nothing');
-
-  await backfillLedger({ ...window, apply: true, log: quiet });
-  const credited = new Set((await RestaurantLedgerEntry.find().lean()).map((e) => String(e.orderId ?? e.billId)));
-  assert.ok(credited.has(String(delivered._id)));
-  assert.ok(credited.has(String(cancelledAfterPrep._id)));
-  assert.ok(!credited.has(String(simulated._id)), 'simulated payment never credited');
-  assert.ok(!credited.has(String(tooLate._id)), 'outside --until');
-  assert.ok(!credited.has(String(cancelledEarly._id)), 'cancelled before preparation: refunded, not credited');
-  assert.ok(!credited.has(String(bill)), 'bills only with --include-bills');
-
-  await backfillLedger({ ...window, includeBills: true, apply: true, log: quiet });
-  const billRow = await RestaurantLedgerEntry.findOne({ billId: bill }).lean();
-  assert.equal(billRow.type, 'dine_in_earning');
-  assert.equal(billRow.direction, 'credit');
-  assert.equal(await RestaurantLedgerEntry.countDocuments(), 3);
-
-  await backfillLedger({ ...window, includeBills: true, apply: true, log: quiet });
-  assert.equal(await RestaurantLedgerEntry.countDocuments(), 3, 're-runnable');
-});
-
-test('ledger backfill refuses to run before Finance Settings are seeded (it never seeds them)', async () => {
-  await assert.rejects(
-    backfillLedger({ since: new Date('2026-10-01'), log: quiet }),
-    /seedFinanceSettings/
-  );
-  assert.equal(await FinanceSettings.countDocuments(), 0);
-});
-
-// ── 5. Dry runs write nothing; seeding is deliberate ─────────────────────────
-
-test('payout-period migration dry run does not seed Finance Settings; --apply needs them', async () => {
-  await migratePayoutPeriods({ apply: false, log: quiet });
-  assert.equal(await FinanceSettings.countDocuments(), 0);
-  await assert.rejects(migratePayoutPeriods({ apply: true, log: quiet }), /seedFinanceSettings/);
-});
+// ── 3. Finance Settings seed is deliberate ───────────────────────────────────────
 
 test('seedFinanceSettings: dry run shows the values and writes nothing; --apply seeds version 1 once', async () => {
   const lines = [];
@@ -308,7 +130,7 @@ test('seedFinanceSettings: dry run shows the values and writes nothing; --apply 
   assert.equal(await FinanceSettings.countDocuments(), 1);
 });
 
-// ── 6. Index check ───────────────────────────────────────────────────────────
+// ── 4. Index check ───────────────────────────────────────────────────────────
 
 test('checkIndexes fails on a missing unique index and passes once it is built', async () => {
   await RestaurantLedgerEntry.init();
@@ -324,7 +146,7 @@ test('checkIndexes fails on a missing unique index and passes once it is built',
   await RestaurantLedgerEntry.syncIndexes();
 });
 
-// ── 7. Shutdown ──────────────────────────────────────────────────────────────
+// ── 5. Shutdown ──────────────────────────────────────────────────────────────
 
 test('the settlement scheduler stops cleanly', async () => {
   const scheduler = startSettlementScheduler();
@@ -382,7 +204,7 @@ test('SIGTERM exits promptly even with a Socket.IO client connected', async () =
   }
 });
 
-test('an admin setting the GST flag records it as a decision the backfill never overrides', async () => {
+test('an admin setting the GST flag records it as their decision', async () => {
   const id = await legacyRestaurant({ settings: { gstNumber: VALID_GSTIN } });
   const admin = await User.create({ name: 'Admin', email: 'admin@test.local', role: 'admin' });
   const res = await srv.request('PATCH', `/api/admin/stores/${id}`, {
@@ -394,7 +216,4 @@ test('an admin setting the GST flag records it as a decision the backfill never 
   assert.equal(stored.gstRegistered, false);
   assert.equal(stored.gstRegisteredSource, 'admin');
   assert.ok(stored.gstRegisteredSetAt instanceof Date);
-
-  await backfillGstRegistered({ apply: true, log: quiet });
-  assert.equal((await raw(id)).gstRegistered, false, 'the admin decided — a valid GSTIN on file does not flip it');
 });
