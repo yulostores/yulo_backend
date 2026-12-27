@@ -2,7 +2,7 @@ import MenuItem from '../../models/MenuItem.js';
 import Category from '../../models/Category.js';
 import * as uploadService from '../../services/upload.service.js';
 import * as menuService from '../../services/menu.service.js';
-import { syncPortionGroup } from '../../services/portion.service.js';
+import { MAX_WEIGHT_GRAMS, MAX_WEIGHT_OPTIONS, MIN_WEIGHT_GRAMS, syncPortionGroup, weightLabel } from '../../services/portion.service.js';
 import { ApiError } from '../../utils/ApiError.js';
 import { sendSuccess } from '../../utils/ApiResponse.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
@@ -122,6 +122,35 @@ const assertHalfBelowFull = (fullPrice, halfPlatePrice) => {
   }
 };
 
+// Sold by weight: the weights in grams, as an array, a JSON array or "1000,500" over
+// multipart. Empty / "[]" = not sold by weight. Whole grams, 10 g to 50 kg, no repeats, at
+// most 8 — kept in the owner's order (the first one is the default).
+const parseWeightOptions = (raw) => {
+  if (raw === undefined) return undefined;
+  let list = raw;
+  if (!Array.isArray(list)) {
+    const text = String(raw ?? '').trim();
+    if (text === '' || text === 'null') return [];
+    try { list = JSON.parse(text); } catch { list = text.split(','); }
+    if (!Array.isArray(list)) list = [list];
+  }
+  const grams = list.map((v) => Number(String(v).trim()));
+  if (grams.some((g) => !Number.isInteger(g) || g < MIN_WEIGHT_GRAMS || g > MAX_WEIGHT_GRAMS)) {
+    throw new ApiError(400, 'VALIDATION_ERROR', `Each weight must be whole grams between ${MIN_WEIGHT_GRAMS} g and ${MAX_WEIGHT_GRAMS / 1000} kg`);
+  }
+  const dup = grams.find((g, i) => grams.indexOf(g) !== i);
+  if (dup !== undefined) throw new ApiError(400, 'VALIDATION_ERROR', `${weightLabel(dup)} is listed twice`);
+  if (grams.length > MAX_WEIGHT_OPTIONS) {
+    throw new ApiError(400, 'VALIDATION_ERROR', `Add at most ${MAX_WEIGHT_OPTIONS} weights`);
+  }
+  return grams;
+};
+const assertNotWeightAndHalf = (weightOptions, halfPlatePrice) => {
+  if (weightOptions?.length && halfPlatePrice != null) {
+    throw new ApiError(400, 'VALIDATION_ERROR', 'A dish sold by weight cannot also have a half plate price');
+  }
+};
+
 // A pure-veg restaurant serves veg dishes only — no non-veg or egg item, and no "veg
 // version of a non-veg dish" link either.
 const assertFoodTypeAllowed = (restaurant, foodType) => {
@@ -143,17 +172,19 @@ const assertOwnCategory = async (restaurantId, categoryId) => {
 const EDITABLE_FIELDS = [
   'name', 'description', 'foodType', 'sellingPrice', 'discountedPrice', 'categoryId',
   'subCategoryId', 'prepTime', 'ingredients', 'badges', 'vegVariantId', 'halfPlatePrice',
-  'packagingCharge', 'availableOnline', 'hsnCode', 'priceIncludesGst',
+  'packagingCharge', 'availableOnline', 'hsnCode', 'priceIncludesGst', 'weightOptions',
 ];
 
 export const create = asyncHandler(async (req, res) => {
   const { name, description, foodType, sellingPrice, discountedPrice, categoryId,
     subCategoryId, prepTime, ingredients, badges, vegVariantId, halfPlatePrice,
-    packagingCharge, availableOnline, hsnCode, priceIncludesGst } = req.body;
+    packagingCharge, availableOnline, hsnCode, priceIncludesGst, weightOptions } = req.body;
 
   const price = parsePrice(sellingPrice, 'Selling price');
   const discount = parseDiscount(discountedPrice);
   const half = parseHalfPlate(halfPlatePrice);
+  const weights = parseWeightOptions(weightOptions) ?? [];
+  assertNotWeightAndHalf(weights, half);
   checkDescription(description);
   assertDiscountWithinMrp(price, discount);
   assertHalfBelowFull(discount ?? price, half);
@@ -170,6 +201,7 @@ export const create = asyncHandler(async (req, res) => {
     sellingPrice: price,
     discountedPrice: discount,
     halfPlatePrice: half,
+    weightOptions: weights,
     packagingCharge: parsePackaging(packagingCharge),
     availableOnline: parseOnline(availableOnline) ?? true,
     hsnCode: parseHsn(hsnCode) ?? null,
@@ -234,6 +266,11 @@ export const update = asyncHandler(async (req, res) => {
     updates.discountedPrice !== undefined ? updates.discountedPrice : existing.discountedPrice
   );
   if (updates.halfPlatePrice !== undefined) updates.halfPlatePrice = parseHalfPlate(updates.halfPlatePrice);
+  if (updates.weightOptions !== undefined) updates.weightOptions = parseWeightOptions(updates.weightOptions);
+  assertNotWeightAndHalf(
+    updates.weightOptions !== undefined ? updates.weightOptions : existing.weightOptions,
+    updates.halfPlatePrice !== undefined ? updates.halfPlatePrice : existing.halfPlatePrice
+  );
   if (updates.packagingCharge !== undefined) updates.packagingCharge = parsePackaging(updates.packagingCharge);
   if (updates.availableOnline !== undefined) updates.availableOnline = parseOnline(updates.availableOnline);
   if (updates.hsnCode !== undefined) updates.hsnCode = parseHsn(updates.hsnCode);

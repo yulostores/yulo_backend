@@ -321,7 +321,11 @@ test('week: online earnings − table dues = the statement net; counter takings 
     status: 'cancelled',
   });
   const now = ok(await get('/week'));
-  assert.equal(now.online.clearing.count, 2);
+  // The delivered one clears in 3 days, by its ledger eligibleAt — next week's summary when
+  // that runs past Sunday (a run on Fri–Sun), so count both weeks then.
+  const later = ok(await get(`/week?weekStart=${new Date(Date.now() + 3 * DAY).toISOString()}`));
+  const clearing = now.online.clearing.count + (later.period.start === now.period.start ? 0 : later.online.clearing.count);
+  assert.equal(clearing, 2);
   assert.deepEqual(now.online.refunded, { count: 1, amountPaise: 0 });
   assert.equal(now.online.earningsPaise, now.online.clearing.amountPaise);
 

@@ -16,6 +16,10 @@ const menuItemSchema = new mongoose.Schema(
     // Half-plate price; null when the dish comes in one size. sellingPrice is then the
     // full-plate price. Guests pick the size when ordering (services/portion.service.js).
     halfPlatePrice: { type: Number, default: null, min: 0 },
+    // Sold by weight: the weights offered, in grams (e.g. [1000, 500, 250, 100]); empty for a
+    // dish sold per piece / plate. sellingPrice and discountedPrice are then the 1 kg price and
+    // each weight's price is worked out from it (services/portion.service.js weightPrice).
+    weightOptions: { type: [Number], default: undefined },
     // ₹ per unit charged for packing this dish on delivery and takeaway orders (never dine-in).
     // Restaurant income; food GST applies to it like the food (services/charges.service.js).
     packagingCharge: { type: Number, default: 0, min: 0 },

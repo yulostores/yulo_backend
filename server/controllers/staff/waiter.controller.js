@@ -21,8 +21,8 @@ const waiterOrderSchema = z.object({
     menuItemId: z.string().min(1),
     quantity: z.number().int().min(1),
     note: z.string().optional(),
-    // Half / full plate, for a dish sold in both sizes (services/portion.service.js).
-    portion: z.enum(['half', 'full']).optional(),
+    // Half / full plate, or the weight ('500g') of a dish sold by weight (services/portion.service.js).
+    portion: z.union([z.enum(['half', 'full']), z.string().regex(/^\d{1,5}g$/)]).optional(),
   })).min(1),
   specialInstructions: z.string().optional(),
 });

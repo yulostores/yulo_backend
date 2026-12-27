@@ -16,7 +16,12 @@ const orderItemSchema = new mongoose.Schema(
     // Plate size for a dish sold in half and full portions (MenuItem.halfPlatePrice); null
     // for single-size dishes. The size is also in `name` ("Paneer Tikka (Half)") so every
     // ticket and bill shows it without reading this field.
-    portion: { type: String, enum: ['half', 'full', null], default: null },
+    // A dish sold by weight carries its weight instead: '<grams>g' ("500g", name "… (500 g)").
+    portion: {
+      type: String,
+      default: null,
+      validate: { validator: (v) => v == null || v === 'half' || v === 'full' || /^\d+g$/.test(v), message: 'Invalid portion' },
+    },
     // The dish's price already includes GST (MenuItem.priceIncludesGst at order time).
     priceIncludesGst: { type: Boolean, default: false },
     // Snapshotted from Cart.items[].selectedOptions at checkout (Prompt 10) — without

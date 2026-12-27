@@ -11,6 +11,8 @@ const optionSchema = new mongoose.Schema({
   // single_choice group where you're picking one option, not "how many".
   maxQty: { type: Number, default: 1 },
   isDefaultSelected: { type: Boolean, default: false },
+  // Weight in grams, on the options of a 'weight' system group only (services/portion.service.js).
+  grams: { type: Number, default: undefined },
 });
 
 // One unified schema for both customization patterns in the Figma export: a required
@@ -34,7 +36,8 @@ const optionGroupSchema = new mongoose.Schema(
     // 'portion' = the Full/Half plate choice generated from MenuItem.halfPlatePrice
     // (services/portion.service.js). Maintained by the server only; owners edit the prices on
     // the item, never this group directly.
-    systemKey: { type: String, enum: ['portion', null], default: null },
+    // 'weight' = the 1 kg / 500 g / … choice generated from MenuItem.weightOptions, same rules.
+    systemKey: { type: String, enum: ['portion', 'weight', null], default: null },
   },
   { timestamps: true }
 );
