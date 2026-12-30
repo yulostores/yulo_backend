@@ -16,6 +16,10 @@ if (isDev) {
 // Set LOG_LEVEL to override in any environment (e.g. LOG_LEVEL=debug npm test).
 const level = process.env.LOG_LEVEL || (isTest ? 'silent' : isDev ? 'debug' : 'info');
 
-const logger = pino({ level }, transport);
+// pino-http logs every request's headers; these ones would let whoever reads the logs sign in
+// as that user.
+const redact = ['req.headers.authorization', 'req.headers.cookie', 'res.headers["set-cookie"]'];
+
+const logger = pino({ level, redact }, transport);
 
 export default logger;
