@@ -175,10 +175,14 @@ const EDITABLE_FIELDS = [
   'packagingCharge', 'availableOnline', 'hsnCode', 'priceIncludesGst', 'weightOptions',
 ];
 
-export const create = asyncHandler(async (req, res) => {
+// Checks a new dish the way the item form sends it (strings over multipart) and returns what
+// to save. Shared with the Excel menu import (services/menuImport.service.js), so a dish added
+// from a sheet meets exactly the rules of one added by hand. `checkCategory: false` is for the
+// import, which creates any new categories itself once every row has passed.
+export const buildNewItem = async (restaurant, body, { checkCategory = true } = {}) => {
   const { name, description, foodType, sellingPrice, discountedPrice, categoryId,
     subCategoryId, prepTime, ingredients, badges, vegVariantId, halfPlatePrice,
-    packagingCharge, availableOnline, hsnCode, priceIncludesGst, weightOptions } = req.body;
+    packagingCharge, availableOnline, hsnCode, priceIncludesGst, weightOptions } = body;
 
   const price = parsePrice(sellingPrice, 'Selling price');
   const discount = parseDiscount(discountedPrice);
@@ -188,11 +192,11 @@ export const create = asyncHandler(async (req, res) => {
   checkDescription(description);
   assertDiscountWithinMrp(price, discount);
   assertHalfBelowFull(discount ?? price, half);
-  assertFoodTypeAllowed(req.restaurant, foodType);
-  await assertOwnCategory(req.restaurant._id, categoryId);
+  assertFoodTypeAllowed(restaurant, foodType);
+  if (checkCategory) await assertOwnCategory(restaurant._id, categoryId);
 
-  const itemData = {
-    restaurantId: req.restaurant._id,
+  return {
+    restaurantId: restaurant._id,
     categoryId,
     subCategoryId: subCategoryId || undefined,
     name,
@@ -209,8 +213,12 @@ export const create = asyncHandler(async (req, res) => {
     prepTime: parsePrepTime(prepTime),
     ingredients: parseIngredients(ingredients),
     badges: parseArrayField(badges),
-    vegVariantId: req.restaurant.isPureVeg ? null : vegVariantId || null,
+    vegVariantId: restaurant.isPureVeg ? null : vegVariantId || null,
   };
+};
+
+export const create = asyncHandler(async (req, res) => {
+  const itemData = await buildNewItem(req.restaurant, req.body);
 
   let uploadedPublicId;
   if (req.file) {
