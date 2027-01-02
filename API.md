@@ -189,6 +189,7 @@ The `restaurantId` in the URL must match the staff member's assigned restaurant,
 | 400 | `COD_UNAVAILABLE` | Cash on delivery is switched off (Finance Settings → `codEnabled`) — pay online |
 | 400 | `ADDRESS_NOT_LOCATED` | The delivery address has no map point, so it can't be priced or delivered — re-pick it on the map |
 | 400 | `OUT_OF_DELIVERY_RANGE` | The restaurant doesn't deliver to this address |
+| 400 | `OUT_OF_SERVICE_AREA` | Yulo doesn't deliver to this address yet — see [Service areas](#service-areas-hexagons) |
 | 400 | `RESTAURANT_NOT_LOCATED` | The restaurant has no map point — it can't take delivery orders |
 | 400 | `PAYMENT_VERIFICATION_FAILED` | Bad signature, or the payment's amount / currency / order didn't match — not counted |
 | 400 | `CONFIRMATION_REQUIRED` | The action needs an explicit confirmation flag (e.g. `confirmNoRefund`, `confirmNotUploaded`) |
@@ -541,10 +542,9 @@ different radii** (`config/delivery.config.js`):
 
 * **Discovery** — every approved, active restaurant within **25 km** (`DISCOVERY_RADIUS_KM`) of
   `lat`/`lng` is listed, **ordered nearest first**. This is the whole listing rule.
-* **Delivery** — each row carries `deliversToPin`, computed from that restaurant's own
-  `delivery.radiusKm` (clamped to 25 km; **unset or 0 means the full 25 km**, i.e. the owner has
-  not restricted their reach). `false` means "visible and browsable, but it will not deliver this
-  far" — a state the client is expected to render, not to filter out.
+* **Delivery** — each row carries `deliversToPin`: the pin is inside Yulo's
+  [service area](#service-areas-hexagons) and within the platform delivery radius (25 km, the same
+  for every restaurant). `false` means "visible and browsable, but not deliverable here" — a state the client is expected to render, not to filter out.
 
 These were one rule until recently: a restaurant only appeared if the customer was inside *its*
 radius, and because `delivery.radiusKm` defaulted to 5 km on every store created through a form
@@ -5549,7 +5549,7 @@ The cart is priced against the customer's default address; the summary against `
 given (else the default) — the same address `POST /api/orders/checkout` must then send, so the
 total shown is the total charged. With `tip`, the summary's `charges` include it (and the
 round-off after it): show `charges.grandTotal`, don't add the tip on the client. Tip cap ₹500
-(`400 TIP_TOO_HIGH`); unknown `addressId` → `404 ADDRESS_NOT_FOUND`. `deliveryIssue`: `null | "ADDRESS_NOT_LOCATED" | "OUT_OF_DELIVERY_RANGE" | "RESTAURANT_NOT_LOCATED"`
+(`400 TIP_TOO_HIGH`); unknown `addressId` → `404 ADDRESS_NOT_FOUND`. `deliveryIssue`: `null | "ADDRESS_NOT_LOCATED" | "OUT_OF_DELIVERY_RANGE" | "OUT_OF_SERVICE_AREA" | "RESTAURANT_NOT_LOCATED"`
 — placing the order will be refused with the same code, so warn before payment.
 
 ### Placing an order
@@ -6034,6 +6034,29 @@ Admin  /api/admin/tickets
 `linkedRecord`: payout `{ kind: payout, settlementId, period, amountPaise, transferStatus, eligibility,
 scheduledFor, paidAt, last4, bankReference }` or order/bill `{ kind, displayNo, date, amountPaise,
 transferStatus, statement }`.
+
+---
+
+## Service areas (hexagons)
+
+Where Yulo delivers: a set of [H3](https://h3geo.org) cells at resolution 9 (about 400 m across). Super admin only:
+
+```
+GET    /api/admin/service-areas             → data: { resolution: 9, areas: [{ _id, name, status, cells, createdAt, updatedAt }] }
+POST   /api/admin/service-areas             { name, status?, cells? }   → 201 data: { area }
+PATCH  /api/admin/service-areas/:areaId     { name?, status?, cells? }  (`cells` replaces the whole list)
+DELETE /api/admin/service-areas/:areaId
+```
+
+`status`: `draft` (default, no effect) | `coming_soon` | `live`. Up to 20,000 cells per area.
+`400 INVALID_CELLS` (not an H3 cell at resolution 9), `400 AREA_EMPTY` (publishing with no cells).
+
+**While no area is `live`, nothing is restricted** and only the 25 km radius applies. Once one is, it
+applies everywhere: a pin outside every live area gets `deliversToPin: false`, `deliveryIssue:
+"OUT_OF_SERVICE_AREA"`, and `400 OUT_OF_SERVICE_AREA` when ordering. Restaurants are still listed.
+
+`GET /api/geo/serviceability?at=lng,lat` also returns `comingSoonArea`: the name of the `coming_soon`
+area the pin is in, or `null`.
 
 ---
 

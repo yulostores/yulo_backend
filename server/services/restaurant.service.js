@@ -9,6 +9,7 @@ import {
   PUBLIC_RESTAURANT_HIDDEN_FIELDS,
 } from '../utils/publicRestaurant.js';
 import { ApiError } from '../utils/ApiError.js';
+import { checkServiceArea } from './serviceArea.service.js';
 
 const DEFAULT_PAGE_SIZE = 20;
 
@@ -77,7 +78,7 @@ export const serviceableStages = (point, extraFilter = {}) => [
 // Each row carries:
 //   distanceKm    straight-line, one decimal — the same figure the sort used, so a client
 //                 never has to recompute it and land on a different number.
-//   deliversToPin whether THIS restaurant's own zone covers the pin. False means "listed,
+//   deliversToPin whether the pin is in Yulo's service area and this restaurant's range. False means "listed,
 //                 but too far to order from" — a state the card is expected to render,
 //                 not one it should filter out silently.
 export const findNearby = async (
@@ -95,6 +96,7 @@ export const findNearby = async (
   // $geoNear already emits in increasing distance order and $skip/$limit preserve it, so the
   // "sorted by increasing distance" guarantee needs no $sort stage — but it is also the
   // guarantee most easily lost by a later edit, so nearby.contract.test.js pins it.
+  const { served } = await checkServiceArea(point);
   const rows = await Restaurant.aggregate([
     ...discoveryStages(point, extraFilter),
     { $skip: (parsedPage - 1) * limit },
@@ -102,7 +104,7 @@ export const findNearby = async (
     {
       $set: {
         distanceKm: { $round: [{ $divide: ['$distanceMeters', 1000] }, 1] },
-        deliversToPin: DELIVERS_TO_PIN_EXPR,
+        deliversToPin: served ? DELIVERS_TO_PIN_EXPR : false,
       },
     },
     { $unset: ['distanceMeters', ...PUBLIC_RESTAURANT_HIDDEN_FIELDS] },
@@ -121,6 +123,7 @@ export const findNearby = async (
 // "nothing here at all" from "restaurants nearby, none of them delivering this far yet".
 export const checkServiceability = async (lat, lng) => {
   const point = parsePoint(lat, lng);
+  const { served, comingSoonArea } = await checkServiceArea(point);
   const [summary] = await Restaurant.aggregate([
     ...discoveryStages(point),
     {
@@ -137,9 +140,10 @@ export const checkServiceability = async (lat, lng) => {
   ]);
 
   return {
-    restaurantCount: summary?.deliverableCount ?? 0,
+    comingSoonArea,
+    restaurantCount: served ? summary?.deliverableCount ?? 0 : 0,
     discoverableCount: summary?.discoverableCount ?? 0,
-    nearestKm: summary?.nearestDeliverableMeters != null
+    nearestKm: served && summary?.nearestDeliverableMeters != null
       ? roundKm(summary.nearestDeliverableMeters)
       : null,
     nearestDiscoverableKm: summary ? roundKm(summary.nearestMeters) : null,
