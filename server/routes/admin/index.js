@@ -22,6 +22,7 @@ import invoiceRoutes from './invoice.routes.js';
 import jobApplicationRoutes from './jobApplication.routes.js';
 import partnerApplicationRoutes from './partnerApplication.routes.js';
 import transactionRoutes from './transactions.routes.js';
+import serviceAreaRoutes from './serviceArea.routes.js';
 import teamRoutes from './team.routes.js';
 import { me } from '../../controllers/admin/team.controller.js';
 import { adminSectionGuard } from '../../middleware/adminSectionGuard.js';
@@ -67,5 +68,7 @@ router.use('/invoices', invoiceRoutes);
 // Careers portal applications.
 router.use('/job-applications', jobApplicationRoutes);
 router.use('/partner-applications', partnerApplicationRoutes);
+// Where Yulo delivers. In no ADMIN_SECTIONS entry, so super admin only.
+router.use('/service-areas', serviceAreaRoutes);
 
 export default router;

@@ -64,11 +64,13 @@ export const serviceability = asyncHandler(async (req, res) => {
   const at = parseCoordParam(req.query.at);
   if (!at) throw new ApiError(400, 'VALIDATION_ERROR', 'A valid `at=lng,lat` is required');
 
-  const { restaurantCount, discoverableCount, nearestKm, nearestDiscoverableKm } =
+  const { comingSoonArea, restaurantCount, discoverableCount, nearestKm, nearestDiscoverableKm } =
     await checkServiceability(at[1], at[0]);
 
   sendSuccess(res, 200, 'Serviceability checked', {
     serviceable: restaurantCount > 0,
+    // Name of the announced area this pin is in, when Yulo doesn't deliver there yet.
+    comingSoonArea,
     restaurantCount,
     nearestKm,
     browsableCount: discoverableCount,

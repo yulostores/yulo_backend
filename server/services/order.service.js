@@ -13,10 +13,10 @@ import { runOnce } from './idempotency.service.js';
 import { getActiveSettings } from './financeSettings.service.js';
 import {
   computeCustomerCharges,
-  resolveDeliveryDistance,
   toLegacyTotals,
   DELIVERY_ISSUE_MESSAGES,
 } from './charges.service.js';
+import { resolveDelivery } from './serviceArea.service.js';
 import { toPaise } from '../utils/money.js';
 import * as cartService from './cart.service.js';
 import * as discountService from './discount.service.js';
@@ -60,7 +60,7 @@ const resolveOrderCustomer = async ({ userId, session }) => {
 //
 // A delivery the platform can't price is refused here, before anything is written: an
 // address never placed on the map (no distance → no delivery fee), or one outside the
-// restaurant's delivery zone.
+// restaurant's delivery range or Yulo's service area.
 // Σ packaging charge × quantity over the order's lines, in paise.
 const packagingPaiseOf = (lines, menuItemById) =>
   lines.reduce((sum, line) => {
@@ -75,7 +75,7 @@ export const inclusivePaiseOf = (lines) =>
 const priceAppOrder = async ({ type, restaurant, subtotal, discountAmount = 0, tip = 0, dropCoordinates, packagingPaise = 0, foodInclusivePaise = 0 }) => {
   let distanceKm = null;
   if (type === 'delivery') {
-    const resolved = resolveDeliveryDistance(restaurant, dropCoordinates);
+    const resolved = await resolveDelivery(restaurant, dropCoordinates);
     if (resolved.issue) {
       throw new ApiError(400, resolved.issue, DELIVERY_ISSUE_MESSAGES[resolved.issue]);
     }
@@ -456,7 +456,7 @@ const createOrderFromCartOnce = async ({
     }
   }
 
-  // Throws ADDRESS_NOT_LOCATED / OUT_OF_DELIVERY_RANGE before the order exists.
+  // Throws ADDRESS_NOT_LOCATED / OUT_OF_DELIVERY_RANGE / OUT_OF_SERVICE_AREA before the order exists.
   const pricing = await priceAppOrder({
     type: 'delivery',
     restaurant,

@@ -99,6 +99,7 @@ app.use('/api/webhooks', express.raw({ type: 'application/json' }), webhookRoute
 // authentication). Parsed here first, the global 10 kb parser below skips it; every other route
 // keeps the 10 kb cap.
 app.use('/api/admin/coupon-settings', express.json({ limit: '400kb' }));
+app.use('/api/admin/service-areas', express.json({ limit: '400kb' }));
 app.use(express.json({ limit: '10kb' }));
 app.use(cookieParser());
 app.use(pinoHttp({ logger }));

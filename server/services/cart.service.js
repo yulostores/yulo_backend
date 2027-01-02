@@ -7,7 +7,8 @@ import { computeItemPrice } from './pricing.service.js';
 import * as discountService from './discount.service.js';
 import User from '../models/User.js';
 import { getActiveSettings } from './financeSettings.service.js';
-import { computeCustomerCharges, resolveDeliveryDistance, toLegacyTotals } from './charges.service.js';
+import { computeCustomerCharges, toLegacyTotals } from './charges.service.js';
+import { resolveDelivery } from './serviceArea.service.js';
 import { toPaise } from '../utils/money.js';
 import { ApiError } from '../utils/ApiError.js';
 import { now } from '../utils/clock.js';
@@ -208,7 +209,7 @@ export const computeBill = async (cart, restaurant, { dropCoordinates } = {}) =>
   );
 
   const drop = dropCoordinates !== undefined ? dropCoordinates : await defaultDropCoordinates(cart.userId);
-  const { distanceKm, issue } = resolveDeliveryDistance(restaurantDoc, drop);
+  const { distanceKm, issue } = await resolveDelivery(restaurantDoc, drop);
   const charges = computeCustomerCharges({
     orderType: 'delivery',
     foodSubtotalPaise: toPaise(itemTotal),

@@ -68,6 +68,8 @@ export const DELIVERY_ISSUE_MESSAGES = {
   ADDRESS_NOT_LOCATED: 'We could not place this address on the map — please pick the location on the map again',
   RESTAURANT_NOT_LOCATED: 'This restaurant cannot take delivery orders right now',
   OUT_OF_DELIVERY_RANGE: 'This restaurant does not deliver to this address',
+  // Raised by serviceArea.service.js's resolveDelivery.
+  OUT_OF_SERVICE_AREA: 'Yulo does not deliver to this area yet',
 };
 
 /**
